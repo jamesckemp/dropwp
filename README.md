@@ -1,0 +1,100 @@
+# DropWP
+
+A folder on your Mac is your WordPress site's content. Save a Markdown file into it and it becomes a post.
+Drop a photo beside it and that is the post's image. A background service keeps the site in step with the folder.
+
+The folder is the source of truth and sync is one-way, folder to site. Nothing is installed on the site.
+
+Working name. Version 0.1.0 is the MVP described in [SPEC.md](SPEC.md). It has only been run against a local
+test site so far.
+
+## Set up
+
+Until it is published to npm, install it from this folder:
+
+```
+npm install
+npm run build
+npm link
+```
+
+Then connect a folder to a site:
+
+```
+dropwp connect example.com
+```
+
+That asks for your WordPress username, opens the site's "Authorise application" screen, and asks you to paste the
+password WordPress shows. The password goes in the macOS Keychain. You get a folder at `~/DropWP/example.com` and a
+background service that syncs it.
+
+The site needs WordPress 5.6 or later, HTTPS, and Application Passwords left on (they are by default).
+
+## Use
+
+```
+~/DropWP/example.com/
+  posts/hello.md          a post
+  pages/about.md          a page
+  photos/lake.md          a post of a custom type the site has
+  photos/lake.jpg         that post's main image
+  photos/_defaults.md     settings for everything in photos/
+  AGENTS.md               the rules, written for a coding agent
+```
+
+```markdown
+---
+title: Hello
+status: publish
+categories: [News]
+---
+
+The body, in Markdown.
+```
+
+New files are drafts until they say `status: publish`. Deleting a file moves its post to the trash. A post edited
+in wp-admin is never overwritten: the file is marked as a conflict until you run `dropwp sync --force <path>`.
+
+| Command | Does |
+|---|---|
+| `dropwp connect <site> [folder]` | Setup. Safe to run again |
+| `dropwp status [path]` | Every file's state, without contacting the site |
+| `dropwp sync [path]` | Syncs now. `--dry-run`, `--force <path>`, `--allow-deletes` |
+| `dropwp pause` / `dropwp resume` | Stops and restarts background syncing |
+| `dropwp info` | The connected site and whether background sync is running |
+| `dropwp watch` | Syncs on every change, in the foreground |
+| `dropwp disconnect` | Removes the service and the saved password |
+
+Every command takes `--json`. The full rules are in the `AGENTS.md` that `connect` writes into the folder, and in
+[SPEC.md](SPEC.md).
+
+Without a terminal (CI, a cloud agent), set `DROPWP_SITE`, `DROPWP_USER` and `DROPWP_APP_PASSWORD` and run
+`dropwp sync` in the folder. That works on Linux too.
+
+## Develop
+
+```
+npm test                 builds, starts a local WordPress, runs every test (about 4 minutes)
+npm run test:site        starts the test site on its own at http://127.0.0.1:9471
+DROPWP_TEST_SITE=http://127.0.0.1:9471 npx vitest run    runs the tests against that site
+```
+
+The test site is WordPress Playground, so there is no Docker. `test/site/mu-plugins/dropwp-test.php` gives it a
+`photo` post type with a `series` taxonomy and turns Application Passwords on without HTTPS.
+
+`test/acceptance.test.ts` holds the acceptance tests from SPEC.md section 10, under the same numbers. On a Mac,
+test 1 saves a password in the Keychain under the service name `DropWP-test` and starts a real LaunchAgent, then
+removes both.
+
+The block markup DropWP writes is checked against WordPress's own block validator by
+`test/tools/validate-blocks.cjs`. That needs about 500 MB of packages, so it is run by hand: the file says how.
+
+| File | Holds |
+|---|---|
+| `src/scan.ts` | Reads the folder and works out what each file says the site should hold |
+| `src/sync.ts` | Compares that with the saved state and the site, then creates, updates, moves and trashes |
+| `src/markdown.ts` | Markdown to block markup |
+| `src/fields.ts`, `src/frontmatter.ts` | Front matter parsing and validation |
+| `src/wp.ts`, `src/site.ts` | The REST client, and the site's post types and taxonomies |
+| `src/connect.ts`, `src/service.ts`, `src/watch.ts` | Setup, the LaunchAgent, and the watcher it runs |
+| `src/agentsmd.ts` | The `AGENTS.md` written into each folder |

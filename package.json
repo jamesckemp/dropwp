@@ -1,0 +1,34 @@
+{
+  "name": "dropwp",
+  "version": "0.1.0",
+  "description": "A folder on your Mac is your WordPress site's content. Save a Markdown file and it becomes a post.",
+  "type": "module",
+  "bin": {
+    "dropwp": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "test": "npm run build && vitest run",
+    "test:site": "node test/site/start.mjs"
+  },
+  "license": "GPL-2.0-or-later",
+  "dependencies": {
+    "exifr": "^7.1.3",
+    "marked": "^18.3.0",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@wp-playground/cli": "^3.1.66",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12"
+  }
+}

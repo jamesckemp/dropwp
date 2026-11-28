@@ -1,4 +1,5 @@
 import { Lexer, type Token, type Tokens } from 'marked';
+import { splitBlocks } from './blocks.js';
 import { escapeAll, escapeAttr, escapeText } from './util.js';
 
 /** An uploaded image, as an image block needs it. */
@@ -54,7 +55,12 @@ function collectImages(tokens: Token[] | undefined, found: string[]): void {
 
 /** Parses a Markdown body. With `takeTitle`, an opening `# heading` is removed and returned as the title. */
 export function parseBody(body: string, takeTitle: boolean): ParsedBody {
-  const tokens = new Lexer({ gfm: true }).lex(body) as Token[];
+  // Block markup written into the file goes to the site exactly as written.
+  const tokens: Token[] = [];
+  for (const segment of splitBlocks(body)) {
+    if (segment.kind === 'block') tokens.push({ type: 'wpblock', raw: segment.text } as unknown as Token);
+    else tokens.push(...(new Lexer({ gfm: true }).lex(segment.text) as Token[]));
+  }
   let title: string | null = null;
   if (takeTitle) {
     const first = tokens.findIndex((token) => token.type !== 'space');
@@ -199,6 +205,9 @@ function blocks(tokens: Token[], media: MediaResolver): string[] {
       case 'space':
       case 'def':
         break;
+      case 'wpblock':
+        out.push(String(t.raw).trim());
+        break;
       case 'heading': {
         const level = Math.min(Math.max(Number(t.depth) || 2, 1), 6);
         const attrs = level === 2 ? '' : ` ${JSON.stringify({ level })}`;
@@ -253,4 +262,9 @@ function blocks(tokens: Token[], media: MediaResolver): string[] {
 /** Converts parsed Markdown to block markup. Everything is a named core block; nothing becomes a Classic block. */
 export function renderBlocks(tokens: Token[], media: MediaResolver): string {
   return blocks(tokens, media).join('\n\n');
+}
+
+/** The same, one string per top-level block. */
+export function renderBlockList(tokens: Token[], media: MediaResolver): string[] {
+  return blocks(tokens, media);
 }

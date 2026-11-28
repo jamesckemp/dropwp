@@ -2,13 +2,17 @@ import { writeAgentsMd } from './agentsmd.js';
 import { appendFolderLog, logLines } from './log.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseBlocks } from './blocks.js';
 import { acquireLock, resolveCredentials } from './config.js';
+import { mergeFields, resolveTaxonomy } from './fields.js';
+import { parseFrontMatter, rewriteFile } from './frontmatter.js';
 import { imageBlock, renderBlocks, type MediaRef } from './markdown.js';
 import { scanFolder, type Desired, type Entry, type ScanResult } from './scan.js';
-import { fetchSiteInfo, loadSiteInfo, saveSiteInfo } from './site.js';
-import { loadCache, loadState, saveCache, saveState, type MediaState, type PostState, type State } from './state.js';
-import { DropError, type Action, type Credentials, type FileError, type FileResult, type FileState, type SiteInfo, type SiteTaxonomy, type Warning } from './types.js';
-import { MIME_TYPES, decodeEntities, escapeText, humanise, sha256, sleep, slugify, stableStringify } from './util.js';
+import { fetchSiteInfo, folderNameFor, keyForTaxonomy, loadSiteInfo, resolveFolderType, saveSiteInfo } from './site.js';
+import { loadCache, loadState, saveCache, saveState, type Cache, type MediaState, type PostState, type State } from './state.js';
+import { toMarkdown, type Converted } from './tomarkdown.js';
+import { DropError, type Action, type Credentials, type FileError, type FileResult, type FileState, type SiteInfo, type SiteTaxonomy, type SiteType, type Warning } from './types.js';
+import { IMAGE_EXTENSIONS, MIME_TYPES, decodeEntities, escapeText, humanise, sha256, sleep, slugify, stableStringify, writeFileAtomic } from './util.js';
 import { WpClient, WpError, discover, fatalToDropError, isFatal } from './wp.js';
 
 export interface SyncOptions {
@@ -17,7 +21,11 @@ export interface SyncOptions {
   scope?: string | null;
   dryRun?: boolean;
   force?: boolean;
+  /** With a scope: make the site win over a conflict, writing its version into the file. */
+  fromSite?: boolean;
   allowDeletes?: boolean;
+  /** Post types to keep whole in the folder from now on (`dropwp import`). */
+  mirror?: string[];
 }
 
 export interface SyncOutcome {
@@ -31,19 +39,55 @@ export interface SyncOutcome {
 interface RemotePost {
   id: number;
   slug: string;
+  generated_slug?: string;
   status: string;
   link: string;
   modified_gmt: string;
+  date?: string;
+  date_gmt?: string;
+  parent?: number;
+  featured_media?: number;
   title: { raw?: string };
   content: { raw?: string };
   excerpt?: { raw?: string };
+  /** Term IDs, under each taxonomy's REST base. */
+  [taxonomy: string]: unknown;
 }
 
 interface RemoteMedia {
   id: number;
   source_url: string;
+  mime_type?: string;
+  alt_text?: string;
+  caption?: { raw?: string };
   media_details?: { sizes?: Record<string, { source_url: string }> };
 }
+
+/** One post in a listing of the site, enough to tell what changed. */
+interface Listed {
+  id: number;
+  slug: string;
+  status: string;
+  modified_gmt: string;
+  parent?: number;
+}
+
+/** A post the site changed, or one to bring into the folder. */
+interface Job {
+  key: string;
+  type: string;
+  post: PostState | null;
+  remote: RemotePost;
+  warnings: Warning[];
+  /** True when the file was written, renamed or given a new image. */
+  changed: boolean;
+  noImage?: boolean;
+  newImage?: { alt: string; caption: string };
+}
+
+/** Statuses DropWP reads from the site. Trash is included so a trashed post is noticed. */
+const LISTED_STATUSES = 'publish,future,draft,pending,private,trash';
+const FILE_STATUSES = ['draft', 'publish', 'private', 'pending'];
 
 type Step =
   | { kind: 'error'; entry: Entry }
@@ -51,7 +95,8 @@ type Step =
   | { kind: 'create'; entry: Entry }
   | { kind: 'update'; entry: Entry; post: PostState }
   | { kind: 'rename'; entry: Entry; post: PostState; oldKey: string }
-  | { kind: 'trash'; key: string; post: PostState };
+  | { kind: 'trash'; key: string; post: PostState }
+  | { kind: 'adopt'; entry: Entry; job: Job };
 
 /** More than this many trashes in one pass are held for confirmation. */
 const MAX_TRASH = 5;
@@ -172,7 +217,7 @@ export async function status(root: string, scope?: string | null): Promise<FileR
       else if (issue?.state === 'conflict') {
         results.push(makeResult(site, step.post.path, 'conflict', 'none', { post: step.post, warnings: [], error: { code: issue.code, message: issue.message, line: null } }));
       } else results.push(makeResult(site, step.post.path, 'pending', 'trash', { post: step.post, warnings: [] }));
-    } else {
+    } else if (step.kind !== 'adopt') {
       const entry = step.entry;
       const post = step.kind === 'create' ? null : step.post;
       const issue = state.issues[entry.key];
@@ -189,6 +234,26 @@ export async function status(root: string, scope?: string | null): Promise<FileR
 
 function norm(text: string | undefined): string {
   return (text ?? '').replace(/\r\n/g, '\n').trim();
+}
+
+/** A path without its extension. */
+function stem(rel: string): string {
+  const ext = path.posix.extname(rel);
+  return ext ? rel.slice(0, -ext.length) : rel;
+}
+
+function remoteSlug(remote: { slug?: string; generated_slug?: string }): string {
+  const slug = remote.slug || remote.generated_slug || '';
+  try {
+    return decodeURIComponent(slug);
+  } catch {
+    return slug;
+  }
+}
+
+/** A title written as the opening `# heading`, with the characters Markdown would read as formatting escaped. */
+function headingText(title: string): string {
+  return title.replace(/([\\`*_[\]<>])/g, '\\$1');
 }
 
 function fingerprint(remote: RemotePost): string {
@@ -396,7 +461,7 @@ class Runner {
     const statusOk = remote.status === want.status || (want.status === 'publish' && remote.status === 'future');
     return (
       statusOk &&
-      (remote.title?.raw ?? '') === want.title &&
+      decodeEntities(remote.title?.raw ?? '') === decodeEntities(want.title) &&
       norm(remote.content?.raw) === norm(want.content) &&
       (want.excerpt === null || norm(remote.excerpt?.raw) === norm(want.excerpt))
     );
@@ -581,7 +646,7 @@ class Runner {
         message:
           remote.status === 'trash'
             ? `This post was moved to the trash on the site. Run \`dropwp sync --force ${entry.path}\` to restore it from this file, or delete the file.`
-            : `This post was edited on the site after its last sync, so it was not overwritten. Run \`dropwp sync --force ${entry.path}\` to make this file win.`,
+            : `This post was edited on the site and in this file since its last sync, so neither was overwritten. Run \`dropwp sync --force ${entry.path}\` to make this file win, or \`dropwp sync --from-site ${entry.path}\` to replace the file with the site's version.`,
         line: null,
       }, post);
     }
@@ -633,6 +698,492 @@ class Runner {
       throw error;
     }
     gone();
+  }
+
+  // --- Pulling from the site -----------------------------------------------
+
+  /** Posts whose files this pass wrote from the site. The push plan records them instead of sending them back. */
+  pulled = new Map<string, Job>();
+  /** Posts the pull settled, which the push plan must leave alone. */
+  settled = new Set<string>();
+  private names = new Map<string, string>();
+  private asideDir: string | null = null;
+
+  private async listType(type: string): Promise<Listed[]> {
+    const out: Listed[] = [];
+    for (let page = 1; ; page += 1) {
+      let batch: Listed[];
+      try {
+        batch = await this.client.get<Listed[]>(this.route(type), {
+          status: LISTED_STATUSES,
+          per_page: 100,
+          page,
+          orderby: 'id',
+          order: 'asc',
+          context: 'edit',
+          _fields: 'id,slug,status,modified_gmt,parent',
+        });
+      } catch (error) {
+        if (error instanceof WpError && error.code === 'rest_post_invalid_page_number') break;
+        throw error;
+      }
+      out.push(...batch);
+      if (batch.length < 100) break;
+    }
+    return out;
+  }
+
+  private async fetchMany(type: string, ids: number[]): Promise<RemotePost[]> {
+    const out: RemotePost[] = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      out.push(...(await this.client.get<RemotePost[]>(this.route(type), { include: chunk.join(','), per_page: 100, status: LISTED_STATUSES, context: 'edit' })));
+    }
+    return out;
+  }
+
+  private defaultCategoryId: Promise<number> | null = null;
+
+  /** The category WordPress gives a post that has none. Reading settings needs an administrator, so assume 1. */
+  private defaultCategory(): Promise<number> {
+    this.defaultCategoryId ??= this.client.get<{ default_category?: number }>('wp/v2/settings').then(
+      (settings) => settings.default_category ?? 1,
+      () => 1,
+    );
+    return this.defaultCategoryId;
+  }
+
+  /** Term names for IDs, in the order given. */
+  private async namesOf(tax: SiteTaxonomy, ids: number[]): Promise<string[]> {
+    const missing = ids.filter((id) => !this.names.has(`${tax.name}:${id}`));
+    for (let i = 0; i < missing.length; i += 100) {
+      const found = await this.client.get<{ id: number; name: string }[]>(`wp/v2/${tax.restBase}`, { include: missing.slice(i, i + 100).join(','), per_page: 100, _fields: 'id,name' });
+      for (const term of found) this.names.set(`${tax.name}:${term.id}`, decodeEntities(term.name));
+    }
+    return ids.map((id) => this.names.get(`${tax.name}:${id}`)).filter((name): name is string => !!name);
+  }
+
+  /** The top-level folder that holds a post type: an existing one if there is one. */
+  private folderFor(type: SiteType, scan: ScanResult): string {
+    for (const name of [...scan.topFolders].sort()) if (resolveFolderType(name, this.site)?.name === type.name) return name;
+    return type.name === 'post' ? 'posts' : type.name === 'page' ? 'pages' : folderNameFor(type);
+  }
+
+  /** Moves a file into `.dropwp/trash/`, keeping its path, so nothing DropWP removes is ever lost. */
+  private putAside(abs: string): void {
+    this.asideDir ??= path.join(this.root, '.dropwp', 'trash', new Date().toISOString().replace(/[:.]/g, '-'));
+    const dest = path.join(this.asideDir, path.relative(this.root, abs));
+    try {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.renameSync(abs, dest);
+    } catch {
+      /* already gone */
+    }
+  }
+
+  /** A post's own files: its Markdown file (or lone image), and its main image when that has the same name. */
+  private ownFiles(entry: Entry): string[] {
+    const files = [path.join(this.root, entry.path)];
+    const image = entry.desired?.image;
+    if (image && !entry.lone && stem(image.rel) === stem(entry.path)) files.push(image.abs);
+    return files;
+  }
+
+  /** Downloads an attachment as a post's main image, `<stem>.<ext>`, and remembers it so it is never uploaded again. */
+  private async download(mediaId: number, stemRel: string): Promise<{ alt: string; caption: string } | null> {
+    let media: RemoteMedia;
+    try {
+      media = await this.client.get<RemoteMedia>(`wp/v2/media/${mediaId}`, { context: 'edit' });
+    } catch (error) {
+      if (isFatal(error)) throw error;
+      return null;
+    }
+    let ext = path.extname(new URL(media.source_url, this.site.url).pathname).toLowerCase();
+    if (!IMAGE_EXTENSIONS.includes(ext)) ext = Object.entries(MIME_TYPES).find(([, type]) => type === media.mime_type)?.[0] ?? '';
+    if (!ext) return null;
+    let bytes: Buffer;
+    try {
+      const response = await fetch(media.source_url, { signal: AbortSignal.timeout(600_000) });
+      if (!response.ok) return null;
+      bytes = Buffer.from(await response.arrayBuffer());
+    } catch {
+      return null;
+    }
+    for (const other of IMAGE_EXTENSIONS) {
+      const abs = path.join(this.root, `${stemRel}${other}`);
+      if (fs.existsSync(abs)) this.putAside(abs);
+    }
+    const target = path.join(this.root, `${stemRel}${ext}`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, bytes);
+    this.remember(sha256(bytes), media);
+    this.save();
+    return { alt: decodeEntities(media.alt_text ?? ''), caption: decodeEntities((media.caption?.raw ?? '').replace(/<[^>]+>/g, '')).trim() };
+  }
+
+  /** The site's content as the Markdown body of this file. */
+  private convert(entry: Entry | null, content: string): Converted {
+    const desired = entry?.desired ?? null;
+    let body = content;
+    const main = desired?.image && desired.image.placement !== 'featured' ? this.state.media[desired.image.hash] : undefined;
+    if (main) {
+      // The main image's block is written from front matter, so it is not part of the body.
+      const items = parseBlocks(content);
+      const first = items[0];
+      if (first?.kind === 'block' && first.name === 'core/image' && first.attrs.id === main.id) body = items.slice(1).map((item) => item.raw).join('\n\n');
+    }
+    const srcById = new Map<number, string>();
+    const bySrc = new Map<string, MediaRef>();
+    for (const ref of desired?.refs ?? []) {
+      const known = this.state.media[ref.hash];
+      if (!known) continue;
+      srcById.set(known.id, ref.src);
+      bySrc.set(ref.src, known);
+    }
+    return toMarkdown(body, { imageSrc: (id) => (id && srcById.get(id)) || null, resolver: (src) => bySrc.get(src) ?? null });
+  }
+
+  /** The file rewritten to say what the site holds. Returns null for `text` when the file already says it. */
+  private async reconcile(entry: Entry, job: Job): Promise<{ file: string; text: string | null }> {
+    const desired = entry.desired!;
+    const { remote } = job;
+    const type = this.site.types[entry.type]!;
+    const file = path.join(this.root, entry.lone ? `${stem(entry.path)}.md` : entry.path);
+    let source = '';
+    try {
+      source = fs.readFileSync(file, 'utf8');
+    } catch {
+      /* a lone image gets a Markdown file */
+    }
+    const parsed = parseFrontMatter(source);
+    if (parsed.error) return { file, text: null };
+    const has = (key: string) => Object.prototype.hasOwnProperty.call(parsed.data, key);
+    const fields: Record<string, unknown> = {};
+
+    const title = decodeEntities(remote.title?.raw ?? '').trim();
+    const titleChanged = title !== '' && title !== decodeEntities(escapeText(desired.title)).trim();
+    if (titleChanged && !desired.headingTitle) fields.title = title;
+
+    const status = remote.status === 'future' ? 'publish' : remote.status;
+    if (!FILE_STATUSES.includes(status)) {
+      job.warnings.push({ code: 'unsupported_status', message: `The site has this post as "${remote.status}", which a file cannot say. The status in the file was left as it is.` });
+    } else if (status !== desired.status) fields.status = status;
+    const remoteDate = ((desired.dateGmt ? remote.date_gmt : remote.date) ?? '').slice(0, 19);
+    const ownDate = has('date') && entry.own.date !== undefined && entry.own.date !== 'image';
+    if (remoteDate && (remote.status === 'future' || ownDate) && desired.date !== remoteDate) fields.date = (remote.date ?? remoteDate).slice(0, 19).replace('T', ' ');
+
+    if (type.supports.includes('excerpt')) {
+      const excerpt = norm(remote.excerpt?.raw);
+      if (excerpt !== norm(desired.excerpt ?? '')) fields.excerpt = excerpt || (entry.inherited.excerpt ? '' : undefined);
+    }
+
+    const subfolders = mergeFields([entry.inherited, entry.own]).subfolders;
+    for (const name of type.taxonomies) {
+      const tax = this.site.taxonomies[name];
+      const ids = tax ? remote[tax.restBase] : undefined;
+      if (!tax || name === subfolders || !Array.isArray(ids)) continue;
+      const wanted = (desired.terms[name] ?? []).map((termPath) => termPath[termPath.length - 1]!.toLowerCase());
+      // WordPress files a post with no category under the default one. That is not worth writing down.
+      if (name === 'category' && wanted.length === 0 && ids.length === 1 && ids[0] === (await this.defaultCategory())) continue;
+      const names = await this.namesOf(tax, ids as number[]);
+      const got = names.map((n) => n.toLowerCase());
+      if (got.length === wanted.length && got.every((n) => wanted.includes(n))) continue;
+      const key = Object.keys(parsed.data).find((k) => resolveTaxonomy(k, type, this.site) === name) ?? keyForTaxonomy(tax);
+      fields[key] = names.length ? names : entry.inherited.terms?.[name]?.length ? [] : undefined;
+    }
+
+    if (job.noImage) fields.image = false;
+    if (job.newImage) {
+      if (has('image')) fields.image = undefined;
+      if (job.newImage.alt && job.newImage.alt !== desired.image?.alt) fields.alt = job.newImage.alt;
+      if (job.newImage.caption && job.newImage.caption !== desired.image?.caption) fields.caption = job.newImage.caption;
+    }
+
+    let body: string | null = null;
+    const media = await this.resolveMedia(entry, remote.id, false);
+    const current = media ? this.content(entry, media) : null;
+    if (current === null || norm(current) !== norm(remote.content?.raw)) {
+      const heading = desired.headingTitle ? `# ${headingText(titleChanged ? title : desired.title)}\n\n` : '';
+      body = `${heading}${this.convert(entry, remote.content?.raw ?? '').markdown}`;
+    } else if (titleChanged && desired.headingTitle) {
+      body = parsed.body.replace(/^(\s*)#[ \t]+.*$/m, `$1# ${headingText(title)}`);
+    }
+
+    const text = rewriteFile(source, fields, body);
+    return { file, text: text === source ? null : text };
+  }
+
+
+  /** Lists one post type on the site and sorts what changed into jobs and removals. */
+  private async readType(type: string, scan: ScanResult, jobs: Job[], gone: { key: string; post: PostState; trashed: boolean }[]): Promise<void> {
+    const { scope } = this.options;
+    const fromSite = !!this.options.fromSite;
+    const listed = await this.listType(type);
+    const byId = new Map(listed.map((item) => [item.id, item]));
+    const tracked = new Set<number>();
+    const changedIds = new Map<number, string>();
+    const recent = new Set<number>();
+    for (const [key, post] of Object.entries(this.state.posts)) {
+      if (post.type !== type) continue;
+      tracked.add(post.id);
+      if (post.hash === null || !inScope(scope, post.path)) continue;
+      let item: { status: string; modified_gmt: string } | undefined = byId.get(post.id);
+      if (!item) {
+        // Not listed: deleted, or in a status the listing leaves out. Ask for it directly.
+        const remote = await this.fetch(type, post.id);
+        if (!remote) {
+          gone.push({ key, post, trashed: false });
+          continue;
+        }
+        item = remote;
+      }
+      if (item.status === 'trash') gone.push({ key, post, trashed: true });
+      else if (item.modified_gmt !== post.modified || fromSite) changedIds.set(post.id, key);
+      else if (Date.now() - Date.parse(`${item.modified_gmt}Z`) < 120_000) {
+        // Modified times only count seconds, so an edit made in the same second as our last write looks
+        // unchanged. For recent writes, compare the content too.
+        changedIds.set(post.id, key);
+        recent.add(post.id);
+      }
+    }
+    const mirrored = this.state.mirror.includes(type) && inScope(scope, this.folderFor(this.site.types[type]!, scan));
+    const fresh = mirrored ? listed.filter((item) => item.status !== 'trash' && !tracked.has(item.id)).map((item) => item.id) : [];
+    for (const remote of await this.fetchMany(type, [...changedIds.keys(), ...fresh])) {
+      const key = changedIds.get(remote.id);
+      if (key && recent.has(remote.id) && fingerprint(remote) === this.state.posts[key]!.remote) continue;
+      jobs.push({ key: key ?? '', type, post: key ? this.state.posts[key]! : null, remote, warnings: [], changed: false });
+    }
+  }
+
+  /** A problem reading the site. A wrong password looks like a visitor's refusal, so check who we are first. */
+  private async pullFailed(error: unknown, where: string): Promise<void> {
+    if (isFatal(error)) throw error;
+    if (error instanceof WpError && [400, 401, 403].includes(error.status) && !(await this.signedIn())) {
+      throw new WpError('rest_not_logged_in', 'the username or application password is wrong', 401);
+    }
+    const message = error instanceof WpError ? error.message.replace(/<[^>]+>/g, '') : error instanceof Error ? error.message : String(error);
+    this.push(where, 'error', 'none', { entry: null, error: { code: 'pull_failed', message: `Could not read the site's changes for this: ${message}`, line: null } });
+  }
+
+  /**
+   * Brings the site's changes into the folder, before anything is sent the other way. A post changed on the site
+   * whose file is unchanged since the last sync is written into its file. One changed on both sides is left for
+   * the push to report as a conflict. A post trashed or deleted on the site has its file put aside. For mirrored
+   * post types, posts that are not in the folder yet are written into it.
+   */
+  async pull(scan: ScanResult, rescan: () => Promise<ScanResult>): Promise<ScanResult> {
+    const { scope, dryRun } = this.options;
+    const fromSite = !!this.options.fromSite;
+    const types = [...new Set([...Object.values(this.state.posts).map((post) => post.type), ...this.state.mirror])].filter((type) => this.site.types[type]);
+    if (types.length === 0) return scan;
+    let byKey = new Map(scan.entries.map((entry) => [entry.key, entry]));
+    const jobs: Job[] = [];
+    const gone: { key: string; post: PostState; trashed: boolean }[] = [];
+
+    for (const type of types) {
+      try {
+        await this.readType(type, scan, jobs, gone);
+      } catch (error) {
+        await this.pullFailed(error, `${this.folderFor(this.site.types[type]!, scan)}/`);
+      }
+    }
+
+    let wrote = false;
+    for (const { key, post, trashed } of gone) {
+      const entry = byKey.get(key);
+      // Edited in the folder too: the push reports it as a conflict.
+      if (entry && entry.hash !== post.hash && !fromSite) continue;
+      this.settled.add(key);
+      if (dryRun) {
+        this.push(post.path, 'pending', 'remove', { post, warnings: [] });
+        continue;
+      }
+      if (entry) for (const file of this.ownFiles(entry)) this.putAside(file);
+      delete this.state.posts[key];
+      delete this.state.issues[key];
+      this.save();
+      wrote = true;
+      this.push(post.path, 'synced', 'remove', {
+        post: { ...post, link: '' },
+        status: trashed ? 'trash' : null,
+        warnings: [{ code: 'removed_on_site', message: `The post was ${trashed ? 'moved to the trash' : 'deleted'} on the site, so this file was moved to .dropwp/trash/.` }],
+      });
+    }
+
+    // Posts changed on the site.
+    const ready: Job[] = [];
+    for (const job of jobs.filter((j) => j.post)) {
+      const post = job.post!;
+      const entry = byKey.get(job.key);
+      if (!entry?.desired) continue;
+      // Edited in the folder too: the push decides, and reports a conflict unless both sides say the same.
+      if (entry.hash !== post.hash && !fromSite) continue;
+      if (fromSite) delete this.state.issues[job.key];
+      const type = this.site.types[job.type]!;
+
+      const slug = remoteSlug(job.remote);
+      if (slug && slug !== post.slug) {
+        const newKey = `${job.type}/${slug}`;
+        const newRel = `${path.posix.dirname(entry.path)}/${slug}${path.posix.extname(entry.path)}`;
+        if (entry.lone || slugify(slug) !== slug || byKey.has(newKey) || this.state.posts[newKey]) {
+          job.warnings.push({ code: 'slug_kept', message: `The slug was changed to "${slug}" on the site, but this file could not be renamed to match. The next change to the file sets the slug back.` });
+        } else if (!dryRun) {
+          for (const file of this.ownFiles(entry)) {
+            const dest = path.join(path.dirname(file), `${slug}${path.extname(file)}`);
+            if (!fs.existsSync(dest)) fs.renameSync(file, dest);
+          }
+          this.state.posts[newKey] = { ...post, path: newRel, slug };
+          delete this.state.posts[job.key];
+          if (this.state.issues[job.key]) {
+            this.state.issues[newKey] = { ...this.state.issues[job.key]!, path: newRel };
+            delete this.state.issues[job.key];
+          }
+          this.save();
+          job.key = newKey;
+          job.post = this.state.posts[newKey]!;
+          job.changed = true;
+          wrote = true;
+        } else job.changed = true;
+      }
+
+      if (type.supports.includes('thumbnail') && typeof job.remote.featured_media === 'number') {
+        const desired = entry.desired;
+        const expected = desired.image && desired.image.placement !== 'content' ? (this.state.media[desired.image.hash]?.id ?? null) : 0;
+        if (expected !== null && job.remote.featured_media !== expected) {
+          if (job.remote.featured_media === 0) job.noImage = true;
+          else if (dryRun) job.changed = true;
+          else {
+            const base = stem(job.key === entry.key ? entry.path : job.post!.path);
+            const got = await this.download(job.remote.featured_media, base);
+            if (got) {
+              job.newImage = got;
+              job.changed = true;
+              wrote = true;
+            }
+          }
+        }
+      }
+      ready.push(job);
+    }
+
+    // Posts to bring into the folder. Parents first, so a child page goes in its parent's folder.
+    const placed = new Map<number, string>(Object.values(this.state.posts).map((post) => [post.id, post.path]));
+    const claimed = new Set<string>([...byKey.keys(), ...Object.keys(this.state.posts)]);
+    const brought: Job[] = [];
+    let waiting = jobs.filter((j) => !j.post);
+    for (let round = 0; waiting.length > 0 && round < 50; round += 1) {
+      const next: Job[] = [];
+      for (const job of waiting) {
+        const { remote } = job;
+        const type = this.site.types[job.type]!;
+        const top = this.folderFor(type, scan);
+        let dir = top;
+        const parent = type.hierarchical ? (remote.parent ?? 0) : 0;
+        if (parent) {
+          const parentRel = placed.get(parent);
+          if (!parentRel && waiting.some((other) => other.remote.id === parent) && round < 49) {
+            next.push(job);
+            continue;
+          }
+          if (parentRel) {
+            const parentStem = stem(parentRel);
+            dir = path.posix.basename(parentStem) === path.posix.basename(path.posix.dirname(parentStem)) ? path.posix.dirname(parentStem) : parentStem;
+          } else job.warnings.push({ code: 'parent_missing', message: 'Its parent is not in the folder, so this page was put at the top level.' });
+        }
+        const slug = remoteSlug(remote) || slugify(decodeEntities(remote.title?.raw ?? '')) || `${type.name}-${remote.id}`;
+        const rel = `${dir}/${slug}.md`;
+        const key = `${type.name}/${slugify(slug)}`;
+        const status = remote.status === 'future' ? 'publish' : remote.status;
+        if (claimed.has(key) || !slugify(slug) || !FILE_STATUSES.includes(status)) {
+          this.push(rel, 'error', 'none', {
+            entry: null,
+            error: {
+              code: 'not_imported',
+              message: !FILE_STATUSES.includes(status)
+                ? `${type.label} ${remote.id} has the status "${remote.status}", which a file cannot say, so it was not brought into the folder.`
+                : `${type.label} ${remote.id} has the same name as another file, so it was not brought into the folder.`,
+              line: null,
+            },
+          });
+          continue;
+        }
+        claimed.add(key);
+        placed.set(remote.id, rel);
+        job.key = key;
+        job.changed = true;
+        if (dryRun) {
+          this.settled.add(key);
+          this.push(rel, 'pending', 'pull', { entry: null, status });
+          continue;
+        }
+        const title = decodeEntities(remote.title?.raw ?? '').trim();
+        const fields: Record<string, unknown> = { title, status };
+        if (remote.status === 'future' && remote.date) fields.date = remote.date.slice(0, 19).replace('T', ' ');
+        if (type.supports.includes('thumbnail') && remote.featured_media) {
+          const got = await this.download(remote.featured_media, stem(rel));
+          if (got?.alt) fields.alt = got.alt;
+          if (got?.caption) fields.caption = got.caption;
+        }
+        writeFileAtomic(path.join(this.root, rel), rewriteFile('', fields, this.convert(null, remote.content?.raw ?? '').markdown));
+        wrote = true;
+        brought.push(job);
+      }
+      waiting = next;
+    }
+
+    if (wrote) {
+      scan = await rescan();
+      byKey = new Map(scan.entries.map((entry) => [entry.key, entry]));
+    }
+
+    let rewrote = false;
+    for (const job of [...ready, ...brought]) {
+      const entry = byKey.get(job.key);
+      if (!entry?.desired) continue;
+      let rewritten: { file: string; text: string | null };
+      try {
+        rewritten = await this.reconcile(entry, job);
+      } catch (error) {
+        await this.pullFailed(error, entry.path);
+        continue;
+      }
+      const { file, text } = rewritten;
+      if (text !== null) {
+        job.changed = true;
+        if (!dryRun) {
+          writeFileAtomic(file, text);
+          rewrote = true;
+        }
+      }
+      if (dryRun) {
+        if (job.changed) {
+          this.settled.add(job.key);
+          this.push(entry.path, 'pending', 'pull', { post: job.post, entry, warnings: [...entry.warnings, ...job.warnings] });
+        }
+      } else this.pulled.set(job.key, job);
+    }
+    if (rewrote) scan = await rescan();
+    return scan;
+  }
+
+  /** Records a post whose file was just written from the site, without sending anything back. */
+  private async adopt(entry: Entry, job: Job): Promise<void> {
+    const { remote } = job;
+    const media = await this.resolveMedia(entry, remote.id, false);
+    const exact = !!media && this.matches(remote, this.wanted(entry, this.content(entry, media)));
+    const image = entry.desired!.image;
+    const known = image ? this.state.media[image.hash] : undefined;
+    // A downloaded image already carries its alt text and caption on the site.
+    if (image && known && !known.meta) known.meta = sha256(stableStringify([entry.desired!.title, image.alt, image.caption]));
+    const post = this.record(entry.key, entry, remote, true);
+    const warnings = [...entry.warnings, ...job.warnings];
+    if (!exact) {
+      warnings.push({
+        code: 'converted',
+        message: 'Part of this post could not be written to Markdown exactly. The next change to this file saves the whole post from the file.',
+      });
+    }
+    this.push(entry.path, 'synced', job.changed ? 'pull' : 'none', { post, entry, warnings });
   }
 
   private signedInResult: boolean | null = null;
@@ -697,6 +1248,7 @@ class Runner {
         if (step.kind === 'trash') this.push(step.post.path, 'pending', 'trash', { post: step.post, warnings: [] });
         else if (step.kind === 'error') this.push(step.entry.path, 'error', 'none', { post: this.state.posts[step.entry.key], entry: step.entry, error: step.entry.error });
         else if (step.kind === 'none') this.push(step.entry.path, 'synced', 'none', { post: step.post, entry: step.entry });
+        else if (step.kind === 'adopt') this.push(step.entry.path, 'pending', 'pull', { post: step.job.post, entry: step.entry });
         else this.push(step.entry.path, 'pending', step.kind === 'create' ? 'create' : step.kind === 'rename' ? 'move' : 'update', { post: step.kind === 'create' ? null : step.post, entry: step.entry });
         continue;
       }
@@ -713,6 +1265,8 @@ class Runner {
             }
           }
           this.push(step.entry.path, 'synced', 'none', { post: step.post, entry: step.entry });
+        } else if (step.kind === 'adopt') {
+          await this.guarded(step.entry.path, step.entry.key, step.entry, step.job.post, () => this.adopt(step.entry, step.job));
         } else if (step.kind === 'trash') {
           if (held.has(step.key)) {
             if (!this.options.dryRun && !step.post.held) {
@@ -742,6 +1296,7 @@ class Runner {
       } catch (error) {
         fatal = error;
         if (step.kind === 'trash') this.push(step.post.path, 'pending', 'trash', { post: step.post, warnings: [] });
+        else if (step.kind === 'adopt') this.push(step.entry.path, 'pending', 'pull', { post: step.job.post, entry: step.entry });
         else if (step.kind !== 'error' && step.kind !== 'none') {
           this.push(step.entry.path, 'pending', step.kind === 'create' ? 'create' : step.kind === 'rename' ? 'move' : 'update', { post: step.kind === 'create' ? null : step.post, entry: step.entry });
         }
@@ -788,10 +1343,23 @@ export async function sync(options: SyncOptions): Promise<SyncOutcome> {
     if (!options.dryRun) writeAgentsMd(root, site);
 
     const state = loadState(root);
-    const steps = buildPlan(scan, state, options.scope);
+    for (const type of options.mirror ?? []) if (!state.mirror.includes(type)) state.mirror.push(type);
+    if (options.mirror?.length && !options.dryRun) saveState(root, state);
     const runner = new Runner(root, site, client, state, options);
     let fatal: DropError | null = null;
     try {
+      // The site's changes come into the folder first, then the folder's changes go to the site.
+      scan = await runner.pull(scan, async () => {
+        const fresh = await scanFolder(root, site, cache);
+        saveCache(root, cache);
+        return fresh;
+      });
+      const steps = buildPlan(scan, state, options.scope).flatMap((step): Step[] => {
+        const key = step.kind === 'trash' ? step.key : step.entry.key;
+        if (runner.settled.has(key)) return [];
+        const job = step.kind === 'trash' || step.kind === 'error' ? undefined : runner.pulled.get(key);
+        return job && step.kind !== 'trash' ? [{ kind: 'adopt', entry: step.entry, job }] : [step];
+      });
       await runner.run(steps, scan);
     } catch (error) {
       if (isFatal(error)) fatal = fatalToDropError(error, creds.site);

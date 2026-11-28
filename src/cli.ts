@@ -8,7 +8,7 @@ import { connect } from './connect.js';
 import { configDir, findRoot, isPaused, keychainDelete, keychainGet, loadFolderConfig, pausedFile, resolveCredentials, unregisterFolder } from './config.js';
 import { appendFolderLog, folderLogPath } from './log.js';
 import { logPath, serviceStatus, uninstallService } from './service.js';
-import { loadSiteInfo } from './site.js';
+import { loadSiteInfo, resolveFolderType } from './site.js';
 import { ensureSite, status, sync } from './sync.js';
 import { DropError, type FileResult } from './types.js';
 import { VERSION, toPosix } from './util.js';
@@ -20,7 +20,8 @@ const HELP = `dropwp ${VERSION}: a folder on your Mac is your WordPress site's c
 Usage
   dropwp connect <site> [folder]   Connect a folder to a site (default folder: the current one)
   dropwp status [path]             Show every file's state, without contacting the site
-  dropwp sync [path]               Sync now and wait for it to finish
+  dropwp sync [path]               Sync now, both ways, and wait for it to finish
+  dropwp import [folder...]        Bring the site's existing posts into the folder (default: posts and pages)
   dropwp pause | resume            Stop or restart background syncing
   dropwp info                      Show the connected site and whether background sync is running
   dropwp watch                     Sync whenever the folder changes (what the background service runs)
@@ -31,6 +32,7 @@ Options
   --json             Machine-readable output, on every command
   --dry-run          sync: show what would happen and change nothing
   --force            sync <path>: make the folder win over a conflict
+  --from-site        sync <path>: make the site win over a conflict
   --allow-deletes    sync: trash posts whose deletion was held
   --folder <path>    Use this DropWP folder instead of the current one
   --user <name>      connect: WordPress username
@@ -42,8 +44,8 @@ Exit codes: 0 everything synced, 1 a file needs attention, 2 not connected or th
 `;
 
 const MARKS: Record<string, string> = { synced: '✓', pending: '…', conflict: '!', held: '‖', error: '✗', ignored: '-' };
-const VERBS: Record<string, string> = { create: 'created', update: 'updated', move: 'moved', trash: 'trashed', none: '' };
-const WOULD: Record<string, string> = { create: 'create', update: 'update', move: 'move', trash: 'trash', none: '' };
+const VERBS: Record<string, string> = { create: 'created', update: 'updated', move: 'moved', trash: 'trashed', pull: 'from site', remove: 'removed', none: '' };
+const WOULD: Record<string, string> = { create: 'create', update: 'update', move: 'move', trash: 'trash', pull: 'write from site', remove: 'remove', none: '' };
 
 function exitCodeFor(results: FileResult[]): number {
   return results.some((result) => result.state === 'error' || result.state === 'conflict' || result.state === 'held') ? 1 : 0;
@@ -107,6 +109,7 @@ async function main(): Promise<number> {
         json: { type: 'boolean' },
         'dry-run': { type: 'boolean' },
         force: { type: 'boolean' },
+        'from-site': { type: 'boolean' },
         'allow-deletes': { type: 'boolean' },
         folder: { type: 'string' },
         user: { type: 'string' },
@@ -163,6 +166,7 @@ async function main(): Promise<number> {
             others.length ? `This site also has: ${others.map((type) => `${type.folder}/`).join(', ')}. Create a folder with that name to use one.` : '',
             `\nTry it:\n  echo "# Hello from my folder" > "${path.join(result.folder, 'posts', 'hello.md')}"\n  dropwp status --folder "${result.folder}"\n`,
             'New files are drafts until they say `status: publish`. AGENTS.md in the folder explains everything.',
+            'To bring the posts and pages already on the site into the folder, run `dropwp import`.',
             completion?.added ? `Tab completion for dropwp was added to ${completion.file.replace(os.homedir(), '~')}. Open a new terminal to use it.` : '',
           ]
             .filter(Boolean)
@@ -192,7 +196,11 @@ async function main(): Promise<number> {
       if (values.force && !args[0]) {
         throw new DropError('usage', '--force needs a path, so the folder only wins where you mean it to: dropwp sync --force posts/hello.md', 2);
       }
-      const outcome = await sync({ root, scope, dryRun: !!values['dry-run'], force: !!values.force, allowDeletes: !!values['allow-deletes'] });
+      if (values['from-site'] && !args[0]) {
+        throw new DropError('usage', '--from-site needs a path, so the site only wins where you mean it to: dropwp sync --from-site posts/hello.md', 2);
+      }
+      if (values.force && values['from-site']) throw new DropError('usage', 'Use --force (the folder wins) or --from-site (the site wins), not both.', 2);
+      const outcome = await sync({ root, scope, dryRun: !!values['dry-run'], force: !!values.force, fromSite: !!values['from-site'], allowDeletes: !!values['allow-deletes'] });
       if (outcome.fatal) {
         if (json) emit({ error: { code: outcome.fatal.code, message: outcome.fatal.message }, files: outcome.results });
         else {
@@ -203,6 +211,37 @@ async function main(): Promise<number> {
       }
       if (json) emit(outcome.results);
       else printResults(outcome.results, values['dry-run'] ? 'dry-run' : 'sync');
+      return exitCodeFor(outcome.results);
+    }
+
+    case 'import': {
+      const root = findRoot(values.folder, process.cwd());
+      const creds = resolveCredentials(root);
+      const wanted = (args.length ? args : ['posts', 'pages']).map((name) => name.replace(/\/+$/, ''));
+      let { site } = await ensureSite(root, creds, false);
+      if (wanted.some((name) => !resolveFolderType(name, site))) ({ site } = await ensureSite(root, creds, true));
+      const types = wanted.map((name) => {
+        const type = resolveFolderType(name, site);
+        if (!type) {
+          const valid = Object.values(site.types).map((t) => (t.name === 'post' ? 'posts' : t.name === 'page' ? 'pages' : t.restBase));
+          throw new DropError('usage', `No post type on this site matches "${name}". Folder names that work: ${valid.join(', ')}.`, 2);
+        }
+        return type.name;
+      });
+      const outcome = await sync({ root, dryRun: !!values['dry-run'], mirror: types, allowDeletes: !!values['allow-deletes'] });
+      if (outcome.fatal) {
+        if (json) emit({ error: { code: outcome.fatal.code, message: outcome.fatal.message }, files: outcome.results });
+        else {
+          printResults(outcome.results, values['dry-run'] ? 'dry-run' : 'sync');
+          process.stderr.write(`\n${outcome.fatal.message}\n`);
+        }
+        return 2;
+      }
+      if (json) emit(outcome.results);
+      else {
+        printResults(outcome.results, values['dry-run'] ? 'dry-run' : 'sync');
+        if (!values['dry-run']) process.stdout.write('From now on, posts of these types created on the site appear in the folder too.\n');
+      }
       return exitCodeFor(outcome.results);
     }
 

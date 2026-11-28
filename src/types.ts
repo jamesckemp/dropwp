@@ -1,5 +1,6 @@
 export type FileState = 'synced' | 'pending' | 'conflict' | 'held' | 'error' | 'ignored';
-export type Action = 'create' | 'update' | 'move' | 'trash' | 'none';
+/** `pull`: the file was written from the site. `remove`: the post went from the site, so its file was put aside. */
+export type Action = 'create' | 'update' | 'move' | 'trash' | 'pull' | 'remove' | 'none';
 
 export interface Warning {
   code: string;

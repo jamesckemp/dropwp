@@ -203,3 +203,20 @@ export async function siteWithoutAppPasswords() {
   const { port } = server.address() as { port: number };
   return { url: `http://127.0.0.1:${port}`, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
+
+/** Uploads an image the way wp-admin would, without DropWP's naming. */
+export async function uploadMedia(bytes: Buffer, filename: string): Promise<any> {
+  const s = site();
+  const response = await fetch(`${s.url}/wp-json/wp/v2/media`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${s.user}:${s.password}`).toString('base64')}`,
+      'Content-Type': 'image/jpeg',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+    },
+    body: bytes,
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(`upload: ${response.status} ${JSON.stringify(data)}`);
+  return data;
+}

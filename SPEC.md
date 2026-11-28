@@ -4,7 +4,7 @@ Working name. Status: built as version 0.1.0 on 27 November 2026 and passing its
 
 ## 1. What it is
 
-A folder on your Mac is your WordPress site's content. Save a Markdown file into it and it becomes a post. A background service keeps the site in step with the folder. The folder is the source of truth, and sync is one-way: folder to site.
+A folder on your Mac is your WordPress site's content. Save a Markdown file into it and it becomes a post. A background service keeps the site in step with the folder. Sync was one-way, folder to site, in the MVP; it is now two-way (section 14).
 
 The MVP is judged on two things:
 
@@ -28,8 +28,8 @@ Out, in the order I would add them later:
 1. Mac menu bar app (status icon, zero-paste connect).
 2. Optional WordPress plugin: lock synced posts in wp-admin, "Edit this in your folder" notice, a ready-made Photo post type with a Series taxonomy.
 3. Built-in AI descriptions for images.
-4. Importing a site's existing posts into the folder.
-5. Metadata-only two-way sync (title, status, tags edited in wp-admin written back).
+4. ~~Importing a site's existing posts into the folder.~~ Done (section 14).
+5. ~~Metadata-only two-way sync (title, status, tags edited in wp-admin written back).~~ Done, including the body (section 14).
 
 Also out: registering post types or taxonomies, custom fields, WordPress.com sites that need OAuth, folders stored in iCloud Drive or Dropbox, Windows and Linux background sync, comments.
 
@@ -128,7 +128,7 @@ Optional YAML front matter. Every key is optional.
 
 A key that is neither in this table nor a taxonomy of that post type produces a warning (`unknown_key`) and is otherwise ignored. Invalid YAML or an invalid value is an error for that file only.
 
-The body is converted to core blocks: paragraph, heading, list (nested, ordered and unordered), quote, code, image, separator and table, with bold, italic, strikethrough, links and inline code. Anything else, including raw HTML, goes into an HTML block. Nothing ever produces a Classic block.
+The body is converted to core blocks: paragraph, heading, list (nested, ordered and unordered), quote, code, image, separator and table, with bold, italic, strikethrough, links and inline code. Block markup written into the file (a line starting `<!-- wp:` through its closing comment, outside a code fence) is sent exactly as written. Anything else, including other raw HTML, goes into an HTML block. Nothing ever produces a Classic block.
 
 ### 6.2 Photos
 
@@ -208,13 +208,13 @@ The service syncs when the folder changes and once at start. It waits until the 
 
 ### 7.5 Conflicts
 
-DropWP records each post's modified time, and a fingerprint of its title, content, status and excerpt, after it syncs. Before an update or a trash it checks both again. If the post changed on the site, DropWP does not touch it, marks the file `conflict`, and sends a notification. `dropwp sync --force <path>` makes the folder win for that file or folder; `--force` always needs a path. There is no merge, and nothing is pulled back into the folder.
+DropWP records each post's modified time, and a fingerprint of its title, content, status and excerpt, after it syncs. Before an update or a trash it checks both again. If the post changed on the site and the file changed too, DropWP touches neither, marks the file `conflict`, and sends a notification. `dropwp sync --force <path>` makes the folder win for that file or folder; `dropwp sync --from-site <path>` makes the site win. Both always need a path. There is no merge.
 
-The site is only checked when a file changes. An edit in wp-admin to a post whose file is untouched is not noticed until then.
+A post changed on the site whose file is unchanged is not a conflict: it is pulled into the file (section 14).
 
 ### 7.6 Ownership
 
-DropWP only ever changes or trashes posts it created or adopted. Every other post on the site is left alone, and posts created in wp-admin do not appear in the folder.
+DropWP only ever changes or trashes posts it created or adopted. Every other post on the site is left alone. Posts created in wp-admin appear in the folder only for post types brought in with `dropwp import`.
 
 ### 7.7 State
 
@@ -232,7 +232,8 @@ A problem with one file never blocks the others. The service retries failed file
 |---|---|
 | `dropwp connect <site> [folder]` | Setup (section 4). Safe to run again. |
 | `dropwp status [path]` | Reports every file's state without contacting the site |
-| `dropwp sync [path]` | Runs one pass now. Flags: `--dry-run`, `--force`, `--allow-deletes` |
+| `dropwp sync [path]` | Runs one pass now, both ways. Flags: `--dry-run`, `--force`, `--from-site`, `--allow-deletes` |
+| `dropwp import [folder...]` | Brings a post type's existing posts into the folder and mirrors it from then on (section 14). Default: posts and pages |
 | `dropwp pause` / `dropwp resume` | Stops and restarts background syncing. `sync` still works while paused |
 | `dropwp info` | Shows the connected site, the post type folders and whether background sync is running |
 | `dropwp watch` | Runs the watcher in the foreground. This is what the service runs |
@@ -258,7 +259,7 @@ Every command takes `--json` and never prompts when its input is not a terminal.
 ```
 
 - `state`: `synced`, `pending`, `conflict`, `held`, `error`, `ignored`.
-- `action`: `create`, `update`, `move`, `trash`, `none`. With `--dry-run` it is what would happen.
+- `action`: `create`, `update`, `move`, `trash`, `pull` (the file was written from the site), `remove` (the post went from the site and its file was put aside), `none`. With `--dry-run` it is what would happen.
 - `error`: `null`, or `{ "code", "message", "line" }`. Codes are stable. Messages say what to change.
 
 Exit codes: `0` everything synced, `1` at least one file is in `error`, `conflict` or `held`, `2` not connected, authentication failed or the site is unreachable. With exit code `2` the JSON output is `{ "error": { "code", "message" } }`, plus `files` if the pass had started.
@@ -339,7 +340,7 @@ Agents
 My pick is first in each.
 
 1. **Form:** CLI with a background service now, Mac app next. The alternative is a Mac app first, which is simpler for non-developers but needs an Apple Developer account and is less useful to agents.
-2. **wp-admin edits:** one-way sync that detects conflicts and refuses to overwrite. The alternative is a plugin that locks synced posts, which adds an install step.
+2. **wp-admin edits:** ~~one-way sync that detects conflicts and refuses to overwrite.~~ Now pulled into the file when the file is unchanged, and a conflict only when both sides changed (section 14). The alternative is a plugin that locks synced posts, which adds an install step.
 3. **Photo descriptions:** written by an agent as the photo's Markdown file. The alternative is built-in generation, which needs an API key at setup.
 4. **Lone images:** do nothing until a Markdown file exists, with a per-folder opt-in to post them automatically. The alternative is posting every image everywhere, which publishes undescribed photos and guesses how the site wants them.
 5. **Subfolders:** no meaning unless the folder opts in with `subfolders: <taxonomy>`. The alternative is subfolders always being categories, which only fits posts.
@@ -376,4 +377,48 @@ Built on 27 November 2026 in TypeScript on Node 20. The command is `dropwp`; `np
 - Not tested: a folder inside `~/Documents`, `~/Desktop` or iCloud Drive, where macOS privacy rules may stop the background service reading it. Folders under `~/DropWP/`, as the README suggests, are outside them.
 - The npm name `dropwp` is still unconfirmed on the public registry.
 
-**Not yet done:** a run against a real site, and publishing to npm.
+**Not yet done:** publishing to npm.
+
+## 14. Two-way sync and import
+
+Added on 28 November 2026.
+
+**When the site is read.** Every pass starts by reading the site, then sends the folder's changes. The background service also runs a pass every minute when nothing in the folder changes (`DROPWP_POLL_MS`). For each post type with posts in the folder, DropWP lists the site's posts of that type (ID, slug, status and modified time, 100 per request) and compares them with the saved state. Only posts that changed are fetched in full.
+
+**A post changed on the site.**
+
+| Folder since last sync | Site since last sync | Result |
+|---|---|---|
+| Unchanged | Edited | Pulled: the file is rewritten (`action: pull`) |
+| Edited | Edited | `conflict` (section 7.5), unless both now say the same |
+| Unchanged | Trashed or deleted | The file and its same-named main image move to `.dropwp/trash/<time>/` (`action: remove`). The post is not restored |
+| Deleted | Edited | `conflict`: the post is not trashed |
+
+A pull changes only what differs, and keeps the file's own formatting where it can:
+
+- Title, status, excerpt and terms are written to front matter. A value the file inherits from `_defaults.md` is left alone when the site agrees with it. A title that came from the opening `# heading` is changed there. A post filed only under the default category does not get `categories` written.
+- A scheduled post gets `status: publish` and its `date`.
+- The body is replaced only if the site's content differs from what the file produces. A main image placed in the content by `image_placement` stays in front matter, not the body. Images the file references keep their local paths.
+- A new featured image is downloaded as the file's same-named image, replacing the old one (which is put aside); a removed one sets `image: false`. The download is recorded as already uploaded, so it is never sent back.
+- A changed slug renames the file, and its same-named image, unless another file already has that name.
+
+**Blocks to Markdown.** Each top-level block of the site's content is handled on its own. A paragraph, heading, list, quote, code, separator, table or image block is converted to Markdown, and the conversion is kept only if that Markdown turns back into exactly the same block; then the whole body is checked the same way. Every other block, and any that fails the check, is written as block markup and goes back exactly as it came. So for block content the file reproduces the post exactly. Classic editor content has no blocks: it is converted as well as it can be, the result carries a `converted` warning, and the next edit to the file saves the post as blocks.
+
+**Import.** `dropwp import [folder...]` adds post types to the folder's mirror list (`mirror` in `.dropwp/state.json`) and runs a pass. Every post of those types that is not trashed, and not already in the folder, is written as `<folder>/<slug>.md` with `title` and `status` in front matter, then pulled as above. Child pages go in their parent's folder. A post whose slug is already taken by a file, or whose status a file cannot hold, is reported as `not_imported`. Import writes nothing to the site. Afterwards, new posts of mirrored types created on the site are imported on every pass.
+
+**Acceptance tests.** In `test/acceptance.test.ts` under "Two-way sync":
+
+36. Block markup written into a file reaches the site exactly as written.
+37. A post edited on the site (title, status, tags, content with a columns block) is written into its unchanged file and nothing is sent back. Editing the file afterwards sends the columns back unchanged.
+38. With both sides edited, the file is a conflict, and `--from-site <path>` makes the site win.
+39. A post trashed on the site has its file put aside in `.dropwp/trash/` and stays trashed.
+40. `import notes` brings in a block post with tags, excerpt and featured image, and a classic post, changes nothing on the site, skips a trashed note, keeps up with a new featured image chosen on the site, and brings in a note created afterwards.
+41. `import guides` puts a child page in its parent's folder, and `--dry-run` writes nothing.
+
+**Known limits.**
+
+- Listing every post of a type each minute costs one request per 100 posts. A site with thousands of posts of a mirrored type makes dozens of requests a minute.
+- Changes the site makes without changing a post's modified time (some plugins set terms directly) are not noticed until the post is next edited.
+- A post's parent changed on the site is not pulled: the file stays where it is, and the next push sends its folder's parent back.
+- Images inside imported content stay as links to the site's media library; only featured images are downloaded.
+- Edits to a featured image's alt text or caption on the site are not pulled.

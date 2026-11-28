@@ -27,6 +27,9 @@ const LOCAL_ERRORS = new Set([
   'slug_taken',
 ]);
 
+/** How often the site is checked for changes made there, when nothing in the folder changes. */
+const POLL_MS = Number(process.env.DROPWP_POLL_MS) || 60_000;
+
 /** How often the service checks whether DropWP has been updated. */
 const UPDATE_CHECK_MS = Number(process.env.DROPWP_UPDATE_CHECK_MS) || 60_000;
 
@@ -73,6 +76,7 @@ export async function watch(root: string): Promise<never> {
   };
 
   const pass = async () => {
+    timer = null;
     if (running) {
       again = true;
       return;
@@ -131,6 +135,8 @@ export async function watch(root: string): Promise<never> {
         again = false;
         schedule(QUIET_MS);
       }
+      // Nothing else due: look at the site again later, for changes made there.
+      if (!timer) schedule(POLL_MS);
     }
   };
 

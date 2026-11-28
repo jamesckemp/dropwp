@@ -68,6 +68,9 @@ export interface Entry {
   error: FileError | null;
   /** Files that make up this post, checked for still being written. */
   files: string[];
+  /** The file's own front matter, and what its folders' `_defaults.md` files give it. */
+  own: Fields;
+  inherited: Fields;
 }
 
 export interface ScanResult {
@@ -260,6 +263,8 @@ class Scanner {
         warnings: [],
         error: null,
         files: [file.abs],
+        own: {},
+        inherited: {},
       };
       built.push(entry);
       if (!slug) {
@@ -297,6 +302,8 @@ class Scanner {
         continue;
       }
       const fields = mergeFields([...inherited.layers, own.fields]);
+      entry.own = own.fields;
+      entry.inherited = mergeFields(inherited.layers);
       const body = parseBody(parsed.body, !fields.title);
       entry.tokens = body.tokens;
 
@@ -409,6 +416,8 @@ class Scanner {
         warnings: [...inherited.warnings],
         error: null,
         files: [image.abs],
+        own: {},
+        inherited: fields,
       };
       built.push(entry);
       if (!slug) {

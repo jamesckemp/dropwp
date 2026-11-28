@@ -6,7 +6,8 @@ import path from 'node:path';
 const COMMANDS: [string, string][] = [
   ['connect', 'Connect a folder to a site'],
   ['status', "Show every file's state"],
-  ['sync', 'Sync now'],
+  ['sync', 'Sync now, both ways'],
+  ['import', "Bring the site's existing posts into the folder"],
   ['pause', 'Stop background syncing'],
   ['resume', 'Restart background syncing'],
   ['info', 'Show the connected site and background sync'],
@@ -26,9 +27,11 @@ const FLAGS: Record<string, [string, string][]> = {
     ['--no-service', 'Do not install the background service'],
     ['--no-browser', 'Do not open the browser'],
   ],
+  import: [['--dry-run', 'Show what would happen and change nothing']],
   sync: [
     ['--dry-run', 'Show what would happen and change nothing'],
     ['--force', 'Make the folder win over a conflict (needs a path)'],
+    ['--from-site', 'Make the site win over a conflict (needs a path)'],
     ['--allow-deletes', 'Trash posts whose deletion was held'],
   ],
 };

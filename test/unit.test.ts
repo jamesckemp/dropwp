@@ -5,7 +5,9 @@ import os from 'node:os';
 import { writeAgentsMd } from '../src/agentsmd.js';
 import { completionScript, installCompletion } from '../src/completion.js';
 import { parseDate } from '../src/fields.js';
-import { parseFrontMatter } from '../src/frontmatter.js';
+import { parseBlocks } from '../src/blocks.js';
+import { parseFrontMatter, rewriteFile } from '../src/frontmatter.js';
+import { toMarkdown } from '../src/tomarkdown.js';
 import { parseBody, renderBlocks } from '../src/markdown.js';
 import { escapeText, humanise, slugify } from '../src/util.js';
 import { buildUrl, normaliseSite } from '../src/wp.js';
@@ -159,5 +161,97 @@ describe('AGENTS.md', () => {
     const text = fs.readFileSync(path.join(mine, 'AGENTS.md'), 'utf8');
     expect(text.startsWith('<!-- dropwp:start')).toBe(true);
     expect(text).toContain('My rules.');
+  });
+});
+
+describe('block markup in Markdown', () => {
+  const columns = [
+    '<!-- wp:columns -->',
+    '<div class="wp-block-columns"><!-- wp:column -->',
+    '<div class="wp-block-column"><!-- wp:paragraph -->',
+    '<p>Left</p>',
+    '<!-- /wp:paragraph --></div>',
+    '<!-- /wp:column -->',
+    '',
+    '<!-- wp:column -->',
+    '<div class="wp-block-column"><!-- wp:paragraph -->',
+    '<p>Right</p>',
+    '<!-- /wp:paragraph --></div>',
+    '<!-- /wp:column --></div>',
+    '<!-- /wp:columns -->',
+  ].join('\n');
+
+  it('sends a block written into the file exactly as it is', () => {
+    const html = renderBlocks(parseBody(`Before.\n\n${columns}\n\nAfter.\n`, false).tokens, () => null);
+    expect(html).toBe(`<!-- wp:paragraph -->\n<p>Before.</p>\n<!-- /wp:paragraph -->\n\n${columns}\n\n<!-- wp:paragraph -->\n<p>After.</p>\n<!-- /wp:paragraph -->`);
+  });
+
+  it('leaves block markup inside a code fence as code', () => {
+    const html = renderBlocks(parseBody('```\n<!-- wp:separator /-->\n```\n', false).tokens, () => null);
+    expect(html).toContain('<!-- wp:code -->');
+    expect(html).toContain('&lt;!-- wp:separator /--&gt;');
+  });
+
+  it('splits content into its top-level blocks', () => {
+    const items = parseBlocks(`<!-- wp:paragraph -->\n<p>A</p>\n<!-- /wp:paragraph -->\n\n${columns}\n\n<!-- wp:separator /-->\n\nloose html`);
+    expect(items.map((item) => (item.kind === 'block' ? item.name : 'freeform'))).toEqual(['core/paragraph', 'core/columns', 'core/separator', 'freeform']);
+  });
+});
+
+describe('site content to Markdown', () => {
+  const columns = '<!-- wp:columns -->\n<div class="wp-block-columns"><!-- wp:column -->\n<div class="wp-block-column"></div>\n<!-- /wp:column --></div>\n<!-- /wp:columns -->';
+
+  it('turns every supported element back into the Markdown it came from, exactly', () => {
+    const html: string = renderFixture();
+    const ref = { id: 42, url: 'https://example.com/wp-content/uploads/local-1024x683.jpg', sizeSlug: 'large' };
+    const converted = toMarkdown(html, { imageSrc: (id) => (id === 42 ? 'local.jpg' : null), resolver: () => ref });
+    expect(converted.exact).toBe(true);
+    expect(renderBlocks(parseBody(converted.markdown, false).tokens, () => ref)).toBe(html);
+    // Most of it is plain Markdown. What Markdown cannot say exactly stays as block markup: the Custom HTML
+    // block, the full-size image, and paragraphs holding entities or inline HTML.
+    const kept = parseBlocks(converted.markdown).filter((item) => item.kind === 'block');
+    const total = parseBlocks(html).length;
+    expect(kept.length).toBeLessThanOrEqual(5);
+    expect(total).toBeGreaterThan(15);
+  });
+
+  it('keeps blocks Markdown cannot express as block markup, and converts the rest', () => {
+    const content = `<!-- wp:heading {"level":3} -->\n<h3 class="wp-block-heading">Section</h3>\n<!-- /wp:heading -->\n\n${columns}\n\n<!-- wp:paragraph -->\n<p>Some <strong>bold</strong> text.</p>\n<!-- /wp:paragraph -->`;
+    const converted = toMarkdown(content);
+    expect(converted).toEqual({ markdown: `### Section\n\n${columns}\n\nSome **bold** text.`, exact: true });
+  });
+
+  it('keeps a paragraph with attributes Markdown cannot carry as block markup', () => {
+    const content = '<!-- wp:paragraph {"align":"center"} -->\n<p class="has-text-align-center">Centred</p>\n<!-- /wp:paragraph -->';
+    expect(toMarkdown(content)).toEqual({ markdown: content, exact: true });
+  });
+
+  it('keeps two lists in a row apart', () => {
+    const list = (word: string) => `<!-- wp:list -->\n<ul class="wp-block-list"><!-- wp:list-item -->\n<li>${word}</li>\n<!-- /wp:list-item --></ul>\n<!-- /wp:list -->`;
+    const content = `${list('One')}\n\n${list('Two')}`;
+    const converted = toMarkdown(content);
+    expect(converted.exact).toBe(true);
+    expect(renderBlocks(parseBody(converted.markdown, false).tokens, () => null)).toBe(content);
+  });
+
+  it('converts classic editor content as well as it can, and says it is not exact', () => {
+    const converted = toMarkdown('First paragraph with <a href="https://example.com">a link</a>.\n\nSecond line one\nline two.\n\n<h2>Heading</h2>');
+    expect(converted.exact).toBe(false);
+    expect(converted.markdown).toBe('First paragraph with [a link](https://example.com).\n\nSecond line one  \nline two.\n\n## Heading');
+  });
+});
+
+describe('rewriting a file', () => {
+  it('changes only the keys given, keeping order and comments', () => {
+    const source = '---\n# made by hand\ntitle: Old\nstatus: draft # for now\ntags: [a]\n---\n\nBody stays.\n';
+    expect(rewriteFile(source, { title: 'New: improved', tags: ['a', 'b'], excerpt: undefined }, null)).toBe(
+      '---\n# made by hand\ntitle: "New: improved"\nstatus: draft # for now\ntags: [a, b]\n---\n\nBody stays.\n',
+    );
+  });
+
+  it('adds front matter to a file without it, and replaces the body', () => {
+    expect(rewriteFile('Just text.\n', { status: 'publish' }, 'New text.')).toBe('---\nstatus: publish\n---\n\nNew text.\n');
+    expect(rewriteFile('---\nstatus: draft\n---\nText\n', { status: undefined }, null)).toBe('Text\n');
+    expect(rewriteFile('Same.\n', {}, null)).toBe('Same.\n');
   });
 });

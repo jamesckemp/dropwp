@@ -21,6 +21,7 @@ import {
   sync,
   tmpFolder,
   uniq,
+  uploadMedia,
   uploads,
   waitFor,
   wp,
@@ -653,22 +654,21 @@ describe('Safety', () => {
     expect((await getPost('pages', page.id!)).status).toBe('draft');
   });
 
-  it('28: a post edited in wp-admin is not overwritten; the file is marked conflict, and --force makes the folder win', async () => {
+  it('28: a post edited in wp-admin and in its file is not overwritten; the file is marked conflict, and --force makes the folder win', async () => {
     const folder = tmpFolder();
     const slug = uniq('contested');
     write(folder, `posts/${slug}.md`, '# Contested\n\nFrom the folder.\n');
     const created = (await sync(folder)).files[`posts/${slug}.md`]!;
     const edited = '<!-- wp:paragraph -->\n<p>Edited in wp-admin.</p>\n<!-- /wp:paragraph -->';
     await wp('POST', `wp/v2/posts/${created.id}`, { content: edited });
-
-    // Nothing changed in the folder: the site is not polled, so nothing happens.
-    expect((await sync(folder)).files[`posts/${slug}.md`]).toMatchObject({ state: 'synced', action: 'none' });
-
+    // Edited in the folder too, before the site's change was pulled: both sides changed.
     write(folder, `posts/${slug}.md`, '# Contested\n\nFrom the folder, again.\n');
     const conflict = await sync(folder);
     expect(conflict.code).toBe(1);
     expect(conflict.files[`posts/${slug}.md`]).toMatchObject({ state: 'conflict', action: 'none', id: created.id, error: { code: 'edited_on_site' } });
     expect(conflict.files[`posts/${slug}.md`]!.error!.message).toContain(`dropwp sync --force posts/${slug}.md`);
+    expect(conflict.files[`posts/${slug}.md`]!.error!.message).toContain(`dropwp sync --from-site posts/${slug}.md`);
+    expect(fs.readFileSync(path.join(folder, 'posts', `${slug}.md`), 'utf8')).toContain('From the folder, again.');
     expect((await getPost('posts', created.id!)).content.raw).toBe(edited);
     const offline = await status(folder);
     expect(offline.code).toBe(1);
@@ -811,7 +811,7 @@ describe('Agents', () => {
     const info = await dropwp(folder, ['info', '--json']);
     expect(info.code).toBe(0);
     expect(info.json).toMatchObject({ ok: true, folder, site: site().url, paused: false });
-    expect(info.json.post_types.map((type: { folder: string }) => type.folder)).toEqual(['posts', 'pages', 'photos']);
+    expect(info.json.post_types.map((type: { folder: string }) => type.folder)).toEqual(['posts', 'pages', 'photos', 'notes', 'guides']);
 
     for (const command of ['pause', 'resume']) {
       const run = await dropwp(folder, [command, '--json']);
@@ -919,5 +919,194 @@ describe('Keychain', () => {
   it.skipIf(!mac)('the test password was removed from the Keychain again', () => {
     const found = spawnSync('security', ['find-generic-password', '-s', 'DropWP-test'], { encoding: 'utf8' });
     expect(found.status).not.toBe(0);
+  });
+});
+
+describe('Two-way sync', () => {
+  const columns = [
+    '<!-- wp:columns -->',
+    '<div class="wp-block-columns"><!-- wp:column -->',
+    '<div class="wp-block-column"><!-- wp:paragraph -->',
+    '<p>Left</p>',
+    '<!-- /wp:paragraph --></div>',
+    '<!-- /wp:column -->',
+    '',
+    '<!-- wp:column -->',
+    '<div class="wp-block-column"><!-- wp:paragraph -->',
+    '<p>Right</p>',
+    '<!-- /wp:paragraph --></div>',
+    '<!-- /wp:column --></div>',
+    '<!-- /wp:columns -->',
+  ].join('\n');
+  const read = (folder: string, rel: string) => fs.readFileSync(path.join(folder, rel), 'utf8');
+
+  it('block markup written into a file reaches the site exactly as written', async () => {
+    const folder = tmpFolder();
+    const slug = uniq('blocks-in');
+    write(folder, `posts/${slug}.md`, `# Blocks\n\nBefore.\n\n${columns}\n\nAfter.\n`);
+    const result = (await sync(folder)).files[`posts/${slug}.md`]!;
+    expect(result.state).toBe('synced');
+    const raw: string = (await getPost('posts', result.id!)).content.raw;
+    expect(raw).toBe(`<!-- wp:paragraph -->\n<p>Before.</p>\n<!-- /wp:paragraph -->\n\n${columns}\n\n<!-- wp:paragraph -->\n<p>After.</p>\n<!-- /wp:paragraph -->`);
+  });
+
+  it('a post edited on the site is written into its unchanged file, and nothing is sent back', async () => {
+    const folder = tmpFolder();
+    const slug = uniq('pulled');
+    const rel = `posts/${slug}.md`;
+    write(folder, rel, '---\ntags: [Before]\n---\n# Pulled\n\nFrom the folder.\n');
+    const created = (await sync(folder)).files[rel]!;
+    const tag = await wp('POST', 'wp/v2/tags', { name: uniq('After') });
+    await wp('POST', `wp/v2/posts/${created.id}`, {
+      title: 'Pulled & renamed',
+      status: 'publish',
+      tags: [tag.id],
+      content: `<!-- wp:paragraph -->\n<p>Edited <strong>on the site</strong>.</p>\n<!-- /wp:paragraph -->\n\n${columns}`,
+    });
+    const before = await getPost('posts', created.id!);
+
+    const run = await sync(folder);
+    expect(run.code).toBe(0);
+    expect(run.files[rel]).toMatchObject({ state: 'synced', action: 'pull', id: created.id, status: 'publish' });
+    const text = read(folder, rel);
+    expect(text).toContain('status: publish');
+    expect(text).toContain(`tags: [${tag.name}]`);
+    expect(text).toContain('# Pulled & renamed');
+    expect(text).toContain('Edited **on the site**.');
+    expect(text).toContain(columns);
+    expect((await getPost('posts', created.id!)).modified_gmt).toBe(before.modified_gmt);
+    expect((await sync(folder)).files[rel]).toMatchObject({ state: 'synced', action: 'none' });
+
+    // Editing the file now sends the whole post back, and what came from the site arrives unchanged.
+    write(folder, rel, text.replace('Edited **on the site**.', 'Edited in both places.'));
+    expect((await sync(folder)).files[rel]).toMatchObject({ state: 'synced', action: 'update' });
+    const after = await getPost('posts', created.id!);
+    expect(after.content.raw).toBe(`<!-- wp:paragraph -->\n<p>Edited in both places.</p>\n<!-- /wp:paragraph -->\n\n${columns}`);
+    expect(after.tags).toEqual([tag.id]);
+    expect(after.title.raw).toBe('Pulled &amp; renamed');
+  });
+
+  it('with both sides edited, --from-site makes the site win', async () => {
+    const folder = tmpFolder();
+    const slug = uniq('site-wins');
+    const rel = `posts/${slug}.md`;
+    write(folder, rel, '# Site wins\n\nOriginal.\n');
+    const created = (await sync(folder)).files[rel]!;
+    await wp('POST', `wp/v2/posts/${created.id}`, { content: '<!-- wp:paragraph -->\n<p>The site version.</p>\n<!-- /wp:paragraph -->' });
+    write(folder, rel, '# Site wins\n\nThe folder version.\n');
+    expect((await sync(folder)).files[rel]).toMatchObject({ state: 'conflict', error: { code: 'edited_on_site' } });
+
+    const careless = await sync(folder, '--from-site');
+    expect(careless.code).toBe(2);
+    expect(careless.json.error.code).toBe('usage');
+
+    const won = await sync(folder, '--from-site', rel);
+    expect(won.code).toBe(0);
+    expect(won.files[rel]).toMatchObject({ state: 'synced', action: 'pull', id: created.id });
+    expect(read(folder, rel)).toBe('# Site wins\n\nThe site version.\n');
+    expect((await getPost('posts', created.id!)).content.raw).toBe('<!-- wp:paragraph -->\n<p>The site version.</p>\n<!-- /wp:paragraph -->');
+    expect((await status(folder)).files[rel]).toMatchObject({ state: 'synced' });
+  });
+
+  it('a post trashed on the site has its file put aside in .dropwp/trash, and is not restored', async () => {
+    const folder = tmpFolder();
+    const slug = uniq('trashed-there');
+    const rel = `posts/${slug}.md`;
+    write(folder, rel, '# Trashed there\n');
+    const created = (await sync(folder)).files[rel]!;
+    await wp('DELETE', `wp/v2/posts/${created.id}`);
+
+    const run = await sync(folder);
+    expect(run.code).toBe(0);
+    expect(run.files[rel]).toMatchObject({ state: 'synced', action: 'remove', id: created.id, status: 'trash' });
+    expect(fs.existsSync(path.join(folder, rel))).toBe(false);
+    const aside = fs.readdirSync(path.join(folder, '.dropwp', 'trash'));
+    expect(fs.readFileSync(path.join(folder, '.dropwp', 'trash', aside[0]!, rel), 'utf8')).toBe('# Trashed there\n');
+    expect((await getPost('posts', created.id!)).status).toBe('trash');
+    expect((await sync(folder)).json).toEqual([]);
+  });
+
+  it('import brings existing posts into the folder without changing them, then keeps up with the site', async () => {
+    const folder = tmpFolder();
+    const [rich, classic, binned, later] = [uniq('note-rich'), uniq('note-classic'), uniq('note-binned'), uniq('note-later')];
+    const tag = await wp('POST', 'wp/v2/tags', { name: uniq('Imported') });
+    const picture = jpeg();
+    const media = await uploadMedia(picture, `${rich}.jpg`);
+    const content = [
+      '<!-- wp:paragraph -->\n<p>A <em>rich</em> note.</p>\n<!-- /wp:paragraph -->',
+      '<!-- wp:heading -->\n<h2 class="wp-block-heading">A heading</h2>\n<!-- /wp:heading -->',
+      '<!-- wp:list -->\n<ul class="wp-block-list"><!-- wp:list-item -->\n<li>one</li>\n<!-- /wp:list-item -->\n\n<!-- wp:list-item -->\n<li>two</li>\n<!-- /wp:list-item --></ul>\n<!-- /wp:list -->',
+      columns,
+    ].join('\n\n');
+    const one = await wp('POST', 'wp/v2/notes', { title: 'Imported note', slug: rich, status: 'publish', content, excerpt: 'Short.', tags: [tag.id], featured_media: media.id });
+    const two = await wp('POST', 'wp/v2/notes', { title: 'Classic note', slug: classic, status: 'draft', content: 'Line one.\n\nLine <em>two</em>.' });
+    const three = await wp('POST', 'wp/v2/notes', { title: 'Binned', slug: binned, status: 'publish', content: 'Gone.' });
+    await wp('DELETE', `wp/v2/notes/${three.id}`);
+
+    const run = await dropwp(folder, ['import', 'notes', '--json']);
+    expect(run.code, run.stdout).toBe(0);
+    expect(run.files[`notes/${rich}.md`]).toMatchObject({ state: 'synced', action: 'pull', id: one.id, status: 'publish' });
+    // The image came without alt text, and the warning says so; nothing could not be converted.
+    expect(run.files[`notes/${rich}.md`]!.warnings.map((w) => w.code)).toEqual(['missing_alt']);
+    expect(run.files[`notes/${classic}.md`]).toMatchObject({ state: 'synced', action: 'pull', id: two.id, status: 'draft' });
+    expect(run.files[`notes/${classic}.md`]!.warnings.map((w) => w.code)).toEqual(['converted']);
+    expect(run.files[`notes/${binned}.md`]).toBeUndefined();
+    expect(fs.existsSync(path.join(folder, 'notes', `${binned}.md`))).toBe(false);
+
+    const text = read(folder, `notes/${rich}.md`);
+    expect(text).toContain('title: Imported note');
+    expect(text).toContain('status: publish');
+    expect(text).toContain('excerpt: Short.');
+    expect(text).toContain(`tags: [${tag.name}]`);
+    expect(text).toContain('A *rich* note.\n\n## A heading\n\n-   one\n-   two');
+    expect(text).toContain(columns);
+    expect(fs.readFileSync(path.join(folder, 'notes', `${rich}.jpg`)).equals(picture)).toBe(true);
+    expect(read(folder, `notes/${classic}.md`)).toContain('Line one.\n\nLine *two*.');
+    for (const original of [one, two]) expect((await getPost('notes', original.id)).modified_gmt).toBe(original.modified_gmt);
+
+    const again = await sync(folder);
+    expect(again.code).toBe(0);
+    for (const rel of [`notes/${rich}.md`, `notes/${classic}.md`]) expect(again.files[rel]).toMatchObject({ state: 'synced', action: 'none' });
+
+    // An edit in the folder keeps the featured image and the blocks that stayed as markup.
+    write(folder, `notes/${rich}.md`, text.replace('A *rich* note.', 'A *richer* note.'));
+    expect((await sync(folder)).files[`notes/${rich}.md`]).toMatchObject({ state: 'synced', action: 'update' });
+    const edited = await getPost('notes', one.id);
+    expect(edited.featured_media).toBe(media.id);
+    expect(edited.content.raw).toBe(content.replace('A <em>rich</em> note.', 'A <em>richer</em> note.'));
+    expect(edited.tags).toEqual([tag.id]);
+
+    // A new featured image chosen on the site replaces the image in the folder.
+    const replacement = jpeg();
+    const newMedia = await uploadMedia(replacement, `${rich}-new.jpg`);
+    await wp('POST', `wp/v2/notes/${one.id}`, { featured_media: newMedia.id });
+    expect((await sync(folder)).files[`notes/${rich}.md`]).toMatchObject({ state: 'synced', action: 'pull' });
+    expect(fs.readFileSync(path.join(folder, 'notes', `${rich}.jpg`)).equals(replacement)).toBe(true);
+    expect((await sync(folder)).files[`notes/${rich}.md`]).toMatchObject({ state: 'synced', action: 'none' });
+    expect((await getPost('notes', one.id)).featured_media).toBe(newMedia.id);
+
+    // A note created on the site afterwards appears in the folder.
+    const four = await wp('POST', 'wp/v2/notes', { title: 'Written later', slug: later, status: 'publish', content: '<!-- wp:paragraph -->\n<p>Later.</p>\n<!-- /wp:paragraph -->' });
+    expect((await sync(folder)).files[`notes/${later}.md`]).toMatchObject({ state: 'synced', action: 'pull', id: four.id });
+    expect(read(folder, `notes/${later}.md`)).toBe('---\ntitle: Written later\nstatus: publish\n---\n\nLater.\n');
+  });
+
+  it('import puts a child page in its parent page\'s folder, and a dry run changes nothing', async () => {
+    const folder = tmpFolder();
+    const [parent, child] = [uniq('guide-parent'), uniq('guide-child')];
+    const top = await wp('POST', 'wp/v2/guides', { title: 'Parent guide', slug: parent, status: 'publish', content: '<!-- wp:paragraph -->\n<p>Top.</p>\n<!-- /wp:paragraph -->' });
+    const sub = await wp('POST', 'wp/v2/guides', { title: 'Child guide', slug: child, status: 'publish', parent: top.id, content: '<!-- wp:paragraph -->\n<p>Below.</p>\n<!-- /wp:paragraph -->' });
+
+    const dry = await dropwp(folder, ['import', 'guides', '--dry-run', '--json']);
+    expect(dry.code).toBe(0);
+    expect(dry.files[`guides/${parent}/${child}.md`]).toMatchObject({ state: 'pending', action: 'pull' });
+    expect(fs.existsSync(path.join(folder, 'guides'))).toBe(false);
+
+    const run = await dropwp(folder, ['import', 'guides', '--json']);
+    expect(run.code, run.stdout).toBe(0);
+    expect(run.files[`guides/${parent}.md`]).toMatchObject({ state: 'synced', action: 'pull', id: top.id });
+    expect(run.files[`guides/${parent}/${child}.md`]).toMatchObject({ state: 'synced', action: 'pull', id: sub.id });
+    expect((await sync(folder)).files[`guides/${parent}/${child}.md`]).toMatchObject({ state: 'synced', action: 'none' });
+    expect((await getPost('guides', sub.id)).modified_gmt).toBe(sub.modified_gmt);
   });
 });

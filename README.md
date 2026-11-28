@@ -1,9 +1,8 @@
 # DropWP
 
 A folder on your Mac is your WordPress site's content. Save a Markdown file into it and it becomes a post.
-Drop a photo beside it and that is the post's image. A background service keeps the site in step with the folder.
-
-The folder is the source of truth and sync is one-way, folder to site. Nothing is installed on the site.
+Drop a photo beside it and that is the post's image. Edit a post in wp-admin and its file is updated. A background
+service keeps the two in step. Nothing is installed on the site.
 
 Working name. Version 0.1.0 is the MVP described in [SPEC.md](SPEC.md). It has only been run against a local
 test site so far.
@@ -30,6 +29,16 @@ username, opens the site's "Authorise application" screen, and asks you to paste
 password goes in the macOS Keychain. It also turns on tab completion for `dropwp` in zsh or bash, by adding one line
 to `~/.zshrc` or `~/.bash_profile`. The folder gets `posts/`, `pages/` and `AGENTS.md`, and a background service
 syncs it.
+
+To bring the posts and pages already on the site into the folder:
+
+```
+dropwp import                  posts and pages
+dropwp import photos           any other post type, by its folder name
+```
+
+Each post becomes a Markdown file, and its featured image is downloaded beside it. From then on, posts of those
+types created on the site appear in the folder too. Import never changes anything on the site.
 
 The site needs WordPress 5.6 or later, HTTPS, and Application Passwords left on (they are by default).
 
@@ -62,14 +71,24 @@ categories: [News]
 The body, in Markdown.
 ```
 
-New files are drafts until they say `status: publish`. Deleting a file moves its post to the trash. A post edited
-in wp-admin is never overwritten: the file is marked as a conflict until you run `dropwp sync --force <path>`.
+New files are drafts until they say `status: publish`. Deleting a file moves its post to the trash.
+
+Changes made on the site come back too, checked about once a minute. A post edited in wp-admin is written into its
+file, as long as the file has not changed since the last sync. A post trashed on the site has its file moved to
+`.dropwp/trash/`. A post edited in both places is a conflict, and neither side is overwritten until you choose:
+`dropwp sync --force <path>` for the file, `dropwp sync --from-site <path>` for the site.
+
+Blocks that Markdown cannot express, such as columns, buttons or a plugin's blocks, appear in the file as WordPress
+block markup (`<!-- wp:columns -->` … `<!-- /wp:columns -->`) and go back to the site exactly as they are. You can
+write block markup into a file yourself too. Classic editor posts are converted to Markdown as well as they can be,
+and become blocks the next time their file is edited.
 
 | Command | Does |
 |---|---|
 | `dropwp connect <site> [folder]` | Setup. Safe to run again |
 | `dropwp status [path]` | Every file's state, without contacting the site |
-| `dropwp sync [path]` | Syncs now. `--dry-run`, `--force <path>`, `--allow-deletes` |
+| `dropwp sync [path]` | Syncs now, both ways. `--dry-run`, `--force <path>`, `--from-site <path>`, `--allow-deletes` |
+| `dropwp import [folder...]` | Brings the site's existing posts into the folder (default: posts and pages). `--dry-run` |
 | `dropwp pause` / `dropwp resume` | Stops and restarts background syncing |
 | `dropwp info` | The connected site and whether background sync is running |
 | `dropwp watch` | Syncs on every change, in the foreground |
@@ -91,7 +110,8 @@ DROPWP_TEST_SITE=http://127.0.0.1:9471 npx vitest run    runs the tests against 
 ```
 
 The test site is WordPress Playground, so there is no Docker. `test/site/mu-plugins/dropwp-test.php` gives it a
-`photo` post type with a `series` taxonomy and turns Application Passwords on without HTTPS.
+`photo` post type with a `series` taxonomy, `note` and `guide` types for the import tests, and turns Application
+Passwords on without HTTPS.
 
 `test/acceptance.test.ts` holds the acceptance tests from SPEC.md section 10, under the same numbers. On a Mac,
 test 1 saves a password in the Keychain under the service name `DropWP-test` and starts a real LaunchAgent, then
@@ -104,7 +124,8 @@ The block markup DropWP writes is checked against WordPress's own block validato
 |---|---|
 | `src/scan.ts` | Reads the folder and works out what each file says the site should hold |
 | `src/sync.ts` | Compares that with the saved state and the site, then creates, updates, moves and trashes |
-| `src/markdown.ts` | Markdown to block markup |
+| `src/markdown.ts`, `src/blocks.ts` | Markdown to block markup, with block markup in a file passed through |
+| `src/tomarkdown.ts` | Block markup back to Markdown, keeping each block only if it converts back exactly |
 | `src/fields.ts`, `src/frontmatter.ts` | Front matter parsing and validation |
 | `src/wp.ts`, `src/site.ts` | The REST client, and the site's post types and taxonomies |
 | `src/connect.ts`, `src/service.ts`, `src/watch.ts` | Setup, the LaunchAgent, and the watcher it runs |

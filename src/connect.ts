@@ -168,7 +168,7 @@ export async function connect(options: ConnectOptions): Promise<ConnectResult> {
   };
   writeAgentsMd(real, info);
   write('CLAUDE.md', CLAUDE_MD);
-  write(path.join('.dropwp', '.gitignore'), 'cache.json\nlock\npaused\nlogged.json\n');
+  write(path.join('.dropwp', '.gitignore'), 'cache.json\nlock\npaused\nlogged.json\ntrash/\n');
   registerFolder(real, base);
 
   // 7. The background service.

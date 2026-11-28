@@ -71,3 +71,38 @@ export function parseFrontMatter(input: string): ParsedFile {
   }
   return { data, lines, body, bodyLine, error: null };
 }
+
+/**
+ * Changes a Markdown file's front matter and, optionally, its body, keeping everything else (key order,
+ * comments, formatting) as it was. A field set to `undefined` is removed. Lists are written on one line.
+ */
+export function rewriteFile(source: string, fields: Record<string, unknown>, body: string | null): string {
+  if (Object.keys(fields).length === 0 && body === null) return source;
+  const input = source.replace(/^\uFEFF/, '');
+  let yamlText = '';
+  let rest = input;
+  const open = OPEN.exec(input);
+  if (open) {
+    const after = input.slice(open[0].length);
+    const close = /(^|\r?\n)---[ \t]*(\r?\n|$)/.exec(after);
+    if (close) {
+      yamlText = after.slice(0, close.index + close[1]!.length);
+      rest = after.slice(close.index + close[0].length);
+    }
+  }
+  const keys = Object.keys(fields);
+  let front = yamlText;
+  if (keys.length > 0) {
+    const doc = parseDocument(yamlText);
+    if (!isMap(doc.contents)) doc.contents = doc.createNode({}) as unknown as typeof doc.contents;
+    for (const key of keys) {
+      const value = fields[key];
+      if (value === undefined) doc.delete(key);
+      else doc.set(key, Array.isArray(value) ? doc.createNode(value, { flow: true }) : value);
+    }
+    front = isMap(doc.contents) && doc.contents.items.length > 0 ? doc.toString({ lineWidth: 0, flowCollectionPadding: false }) : '';
+  }
+  const text = body === null ? rest : body.trim() ? `\n${body.trim()}\n` : '';
+  if (!front.trim()) return body === null ? rest.replace(/^\r?\n/, '') : `${body.trim()}\n`;
+  return `---\n${front.endsWith('\n') ? front : `${front}\n`}---\n${text}`;
+}

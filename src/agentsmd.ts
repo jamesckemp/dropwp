@@ -19,8 +19,9 @@ export function agentsMd(site: SiteInfo): string {
 
 Site: ${site.name} (${site.home})
 
-[DropWP](https://www.npmjs.com/package/dropwp) syncs this folder to that site. The folder is the source of truth
-and sync is one-way, folder to site. Nothing edited in wp-admin is ever written back here.
+[DropWP](https://www.npmjs.com/package/dropwp) syncs this folder with that site, both ways. A file you save is
+sent to the site; a post edited on the site is written back into its file. If the person has run \`dropwp import\`,
+posts created on the site appear here too.
 
 ## Publish something
 
@@ -93,6 +94,11 @@ the last part of the public URL, so choose the filename with care: renaming a pu
 The body becomes core blocks: paragraphs, headings, lists, quotes, code, images, separators and tables.
 Raw HTML becomes an HTML block.
 
+**Block markup.** Blocks that Markdown cannot express (columns, buttons, a centred paragraph, anything from a
+plugin) appear in the file as WordPress block markup, from a \`<!-- wp:name -->\` line to its \`<!-- /wp:name -->\`
+line. It is sent to the site exactly as written. Leave it as it is unless you mean to change that block, and keep
+the comment lines intact. You can also write block markup yourself, starting on its own line.
+
 ## Photos
 
 A photo post is a Markdown file with an image of the same name beside it:
@@ -122,6 +128,18 @@ caption: Derwentwater, May 2024
 \`dropwp status --json\` lists images that are waiting for a Markdown file as \`ignored\`.
 Supported: .jpg, .jpeg, .png, .webp, .gif.
 
+## Changes made on the site
+
+Each sync, and the background service about once a minute, also looks at the site:
+
+- A post edited on the site whose file has not changed since the last sync is written into its file: title,
+  status, excerpt, terms, featured image and body. The result says \`"action": "pull"\`.
+- A post edited on the site **and** in its file is a \`conflict\`. Neither side is overwritten.
+- A post trashed or deleted on the site has its file moved to \`.dropwp/trash/\` (\`"action": "remove"\`).
+- After \`dropwp import\`, posts of that type created on the site are written into new files.
+
+So read a file again before you edit it if some time has passed, and run \`dropwp sync --json\` soon after.
+
 ## Folder defaults: \`_defaults.md\`
 
 Front matter only. It applies to every file in that folder and below. A deeper \`_defaults.md\` wins over a
@@ -142,7 +160,8 @@ whole folder, so preview with a dry run first.
 | Command | Does |
 |---|---|
 | \`dropwp status [path] --json\` | Every file's state, without contacting the site |
-| \`dropwp sync [path] --json\` | Syncs now and waits. Add \`--dry-run\` to see what would happen |
+| \`dropwp sync [path] --json\` | Syncs now, both ways, and waits. Add \`--dry-run\` to see what would happen |
+| \`dropwp import [folder...] --json\` | Brings the posts already on the site into the folder (default \`posts\` and \`pages\`), and keeps posts created there coming |
 | \`dropwp pause\` / \`dropwp resume\` | Stops and restarts background syncing. \`sync\` still works while paused |
 | \`dropwp info --json\` | The connected site, the post type folders, and whether background sync is running or paused |
 
@@ -164,7 +183,8 @@ whole folder, so preview with a dry run first.
 \`\`\`
 
 - \`state\`: \`synced\`, \`pending\`, \`conflict\`, \`held\`, \`error\` or \`ignored\`.
-- \`action\`: \`create\`, \`update\`, \`move\`, \`trash\` or \`none\`. With \`--dry-run\` it is what would happen.
+- \`action\`: \`create\`, \`update\`, \`move\`, \`trash\`, \`pull\` (the file was written from the site), \`remove\`
+  (the post went from the site, so its file was put aside) or \`none\`. With \`--dry-run\` it is what would happen.
 - \`url\`: the address of the post. A draft has a preview-style address like the one above; a published post has its permalink.
 - \`error\`: \`null\`, or \`{ "code", "message", "line" }\`. The message says what to change.
 - Exit code \`0\`: everything synced. \`1\`: a file is in \`error\`, \`conflict\` or \`held\`. \`2\`: not connected,
@@ -177,8 +197,9 @@ whole folder, so preview with a dry run first.
   a new slug. Renamed and edited together, it becomes a new post and the old one is trashed.
 - Deleting a Markdown file moves its post to the trash. Nothing is ever deleted permanently.
 - Deleting more than 5 at once is held. Ask the person before running \`dropwp sync --allow-deletes\`.
-- \`conflict\` means the post was edited on the site after its last sync, and it was not overwritten.
-  Ask the person before running \`dropwp sync --force <path>\`, which makes the file win.
+- \`conflict\` means the post was edited on the site and in its file since the last sync, and neither was
+  overwritten. Ask the person which should win: \`dropwp sync --force <path>\` makes the file win, and
+  \`dropwp sync --from-site <path>\` replaces the file with the site's version.
 - For a batch of changes: \`dropwp pause\`, edit, \`dropwp sync --dry-run --json\`, \`dropwp sync --json\`, \`dropwp resume\`.
 - The site's password is not in this folder and is not needed for any of the above.
 `;

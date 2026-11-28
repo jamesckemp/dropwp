@@ -46,6 +46,8 @@ export interface State {
   /** Uploaded files, keyed by content hash. */
   media: Record<string, MediaState>;
   issues: Record<string, Issue>;
+  /** Post types whose every post is kept in the folder, including posts created on the site. Set by `dropwp import`. */
+  mirror: string[];
 }
 
 export function statePath(root: string): string {
@@ -59,6 +61,7 @@ export function loadState(root: string): State {
     posts: state?.posts ?? {},
     media: state?.media ?? {},
     issues: state?.issues ?? {},
+    mirror: state?.mirror ?? [],
   };
 }
 
@@ -66,7 +69,7 @@ export function saveState(root: string, state: State): void {
   const sorted = <T>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).sort(([a], [b]) => a.localeCompare(b)));
   writeFileAtomic(
     statePath(root),
-    `${JSON.stringify({ version: 1, posts: sorted(state.posts), media: sorted(state.media), issues: sorted(state.issues) }, null, 2)}\n`,
+    `${JSON.stringify({ version: 1, mirror: [...state.mirror].sort(), posts: sorted(state.posts), media: sorted(state.media), issues: sorted(state.issues) }, null, 2)}\n`,
   );
 }
 

@@ -124,6 +124,23 @@ export class WpClient {
   }
 }
 
+/**
+ * Revokes the Application Password these credentials sign in with. WordPress 5.7 and later can say which
+ * one that is; on older sites nothing is revoked.
+ */
+export async function revokePassword(apiRoot: string, user: string, password: string): Promise<{ revoked: boolean; reason: string }> {
+  const client = new WpClient(apiRoot, user, password);
+  try {
+    const current = await client.request<{ uuid?: string }>('GET', 'wp/v2/users/me/application-passwords/introspect', { timeoutMs: 15_000 });
+    if (!current?.uuid) return { revoked: false, reason: 'the site did not say which password this is' };
+    await client.request('DELETE', `wp/v2/users/me/application-passwords/${encodeURIComponent(current.uuid)}`, { timeoutMs: 15_000 });
+    return { revoked: true, reason: '' };
+  } catch (error) {
+    if (error instanceof WpError && error.status === 401) return { revoked: true, reason: 'it was already revoked' };
+    return { revoked: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 export interface SiteIndex {
   apiRoot: string;
   name: string;

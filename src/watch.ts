@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isMac, isPaused } from './config.js';
+import { describeResult, LOG_NAME } from './log.js';
 import { sync } from './sync.js';
 import { DropError, type FileResult } from './types.js';
 
@@ -39,10 +40,6 @@ function notify(title: string, message: string): void {
   }
 }
 
-function describe(result: FileResult): string {
-  const detail = result.error ? ` (${result.error.code}: ${result.error.message})` : '';
-  return `${result.state} ${result.action} ${result.path}${result.url && result.action !== 'none' ? ` ${result.url}` : ''}${detail}`;
-}
 
 /** `dropwp watch`: syncs at start and whenever the folder changes. Runs until stopped. */
 export async function watch(root: string): Promise<never> {
@@ -80,7 +77,7 @@ export async function watch(root: string): Promise<never> {
     try {
       const outcome = await sync({ root });
       for (const result of outcome.results) {
-        if (result.action !== 'none' || result.state === 'error' || result.state === 'conflict' || result.state === 'held') log(describe(result));
+        if (result.action !== 'none' || result.state === 'error' || result.state === 'conflict' || result.state === 'held') log(describeResult(result));
       }
 
       const problems = outcome.results.filter((result) => result.state === 'error' || result.state === 'conflict' || result.state === 'held');
@@ -126,6 +123,7 @@ export async function watch(root: string): Promise<never> {
     if (!file) return true;
     const rel = file.split(path.sep).join('/');
     if (rel === '.dropwp/paused') return true;
+    if (rel === LOG_NAME) return false;
     if (rel.startsWith('.dropwp/') || rel === '.dropwp') return false;
     return !rel.split('/').some((part) => part === '.DS_Store' || part === '.git');
   };

@@ -10,6 +10,7 @@ interface RawType {
   rest_namespace?: string;
   hierarchical: boolean;
   viewable?: boolean;
+  visibility?: { show_ui?: boolean; show_in_nav_menus?: boolean };
   taxonomies?: string[];
   supports?: Record<string, unknown>;
 }
@@ -42,6 +43,8 @@ export async function fetchSiteInfo(client: WpClient, index: SiteIndex): Promise
     if (INTERNAL_TYPES.has(name) || name.startsWith('wp_')) continue;
     if ((type.rest_namespace ?? 'wp/v2') !== 'wp/v2') continue;
     if (type.viewable === false) continue;
+    // Types a plugin keeps to itself (emails, redirects, form entries) are viewable but left out of menus.
+    if (type.visibility && (type.visibility.show_ui === false || type.visibility.show_in_nav_menus === false)) continue;
     if (/[^a-z0-9_-]/i.test(type.rest_base)) continue;
     types[name] = {
       name,

@@ -42,6 +42,7 @@ The site needs WordPress 5.6 or later, HTTPS, and Application Passwords left on 
   photos/lake.jpg         that post's main image
   photos/_defaults.md     settings for everything in photos/
   AGENTS.md               the rules, written for a coding agent
+  dropwp.log              what DropWP changed on the site, and any problems
 ```
 
 ```markdown
@@ -65,7 +66,7 @@ in wp-admin is never overwritten: the file is marked as a conflict until you run
 | `dropwp pause` / `dropwp resume` | Stops and restarts background syncing |
 | `dropwp info` | The connected site and whether background sync is running |
 | `dropwp watch` | Syncs on every change, in the foreground |
-| `dropwp disconnect` | Removes the service and the saved password |
+| `dropwp disconnect` | Removes the service, and revokes and deletes the saved password |
 
 Every command takes `--json`. The full rules are in the `AGENTS.md` that `connect` writes into the folder, and in
 [SPEC.md](SPEC.md).

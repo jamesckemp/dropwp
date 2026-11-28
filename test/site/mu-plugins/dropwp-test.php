@@ -25,6 +25,8 @@ add_action( 'init', function () {
 		'hierarchical' => true,
 	) );
 	// A type DropWP must not offer: not exposed through the REST API.
+	// Like a plugin's internal type: reachable by URL and over REST, but not public.
+	register_post_type( 'internal', array( 'label' => 'Internal', 'public' => false, 'publicly_queryable' => true, 'show_ui' => true, 'show_in_rest' => true, 'rest_base' => 'internals' ) );
 	register_post_type( 'secret', array( 'label' => 'Secret', 'public' => false, 'show_in_rest' => false ) );
 
 	// A post type added by a must-use plugin has no activation hook, so make its permalinks work once.

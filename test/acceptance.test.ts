@@ -35,7 +35,12 @@ describe('Setup', () => {
     const s = site();
     const folder = path.join(tmpFolder('connect'), 'site');
     const pluginsBefore = (await wp<any[]>('GET', 'wp/v2/plugins')).length;
-    const connectEnv = baseEnv({ DROPWP_APP_PASSWORD: s.password });
+    // A password of its own, since disconnect revokes it and the other tests share theirs.
+    const own = (await wp<{ password: string }>('POST', 'wp/v2/users/me/application-passwords', { name: uniq('DropWP') })).password;
+    const signsIn = async (password: string) =>
+      (await fetch(`${s.url}/wp-json/wp/v2/users/me`, { headers: { Authorization: `Basic ${Buffer.from(`${s.user}:${password}`).toString('base64')}` } })).status === 200;
+    expect(await signsIn(own)).toBe(true);
+    const connectEnv = baseEnv({ DROPWP_APP_PASSWORD: own });
     const plain = baseEnv();
 
     try {
@@ -55,14 +60,17 @@ describe('Setup', () => {
       write(root, `posts/${slug}.md`, '# Written while nobody was looking\n\nSynced by the background service.\n');
       const made = await waitFor(async () => (await bySlug('posts', slug))[0], 45_000);
       expect(made.status).toBe('draft');
+      await waitFor(async () => fs.existsSync(path.join(root, 'dropwp.log')) && fs.readFileSync(path.join(root, 'dropwp.log'), 'utf8').includes(`synced create posts/${slug}.md`));
 
       // 4. The password is nowhere inside the folder.
       const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((item) => (item.isDirectory() ? walk(path.join(dir, item.name)) : [path.join(dir, item.name)]));
-      for (const file of walk(root)) expect(fs.readFileSync(file, 'utf8').includes(s.password), file).toBe(false);
+      for (const file of walk(root)) expect(fs.readFileSync(file, 'utf8').includes(own), file).toBe(false);
 
       // 5. AGENTS.md names the photo post type and its series taxonomy.
       const agents = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
       expect(agents).toMatch(/`photos\/`.*`photo`.*`series`/);
+      // A plugin's internal type, viewable but kept out of menus, is not offered.
+      expect(agents).not.toContain('`internals/`');
 
       // Safe to run again, and it never overwrites AGENTS.md. With no folder given, it connects the current one.
       fs.appendFileSync(path.join(root, 'AGENTS.md'), '\nMy own note.\n');
@@ -72,7 +80,9 @@ describe('Setup', () => {
 
       // disconnect removes the service and the saved password, and leaves the folder alone.
       const gone = await dropwp(root, ['disconnect', '--json'], plain);
-      expect(gone.json).toMatchObject({ ok: true, service_removed: true, password_removed: true });
+      expect(gone.json).toMatchObject({ ok: true, service_removed: true, password_removed: true, password_revoked: true });
+      expect(await signsIn(own)).toBe(false);
+      expect(await signsIn(s.password)).toBe(true);
       expect(fs.existsSync(path.join(root, 'posts', `${slug}.md`))).toBe(true);
       const after = await dropwp(root, ['sync', '--json'], plain);
       expect(after.code).toBe(2);
@@ -103,6 +113,21 @@ describe('Setup', () => {
     expect(run.code).toBe(2);
     expect(run.json.error.code).toBe('unsafe_folder');
     expect(fs.readdirSync(home)).toEqual([]);
+  });
+
+  it('dropwp.log in the folder records changes, and each problem once', async () => {
+    const folder = tmpFolder();
+    const slug = uniq('logged');
+    write(folder, `posts/${slug}.md`, '# Logged\n\nBody.\n');
+    write(folder, 'posts/broken.md', '---\ntitle: [unclosed\n---\n\nBody.\n');
+    await sync(folder, '--dry-run');
+    expect(fs.existsSync(path.join(folder, 'dropwp.log'))).toBe(false);
+    await sync(folder);
+    await sync(folder);
+    const log = fs.readFileSync(path.join(folder, 'dropwp.log'), 'utf8');
+    expect(log).toContain(`synced create posts/${slug}.md`);
+    expect(log.match(/^\S+ error\b.*posts\/broken\.md/gm)).toHaveLength(1);
+    expect((await status(folder)).files['dropwp.log']).toBeUndefined();
   });
 
   it('3: with the three environment variables and no terminal, sync works without a browser or a prompt', async () => {

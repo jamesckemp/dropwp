@@ -56,6 +56,7 @@ your \`dropwp sync\` reports \`"state": "synced"\` with \`"action": "none"\`. Th
 | Subfolder | No meaning, unless the post type is hierarchical or \`_defaults.md\` sets \`subfolders\` |
 | A file at the top level, beside the post type folders | Not synced. A Markdown file or image there is listed as \`ignored\`: move it into a post type folder |
 | Anything starting with \`.\` or \`_\` | Ignored, so \`_drafts/\` or \`_notes.md\` are safe places for working files |
+| \`dropwp.log\` | Written by DropWP: every change it made to the site, and each problem when it first appeared. Read it to see what the background service did |
 
 Post types on this site, and the folder name for each:
 

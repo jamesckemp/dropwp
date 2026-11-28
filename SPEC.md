@@ -224,7 +224,7 @@ If the state is lost, the next sync adopts existing posts by type and slug. An a
 
 ### 7.8 Errors
 
-A problem with one file never blocks the others. The service retries failed files on the next pass. The first failure, a conflict, or held deletions raise a macOS notification. Logs go to `~/Library/Logs/DropWP/`.
+A problem with one file never blocks the others. The service retries failed files on the next pass. The first failure, a conflict, or held deletions raise a macOS notification. Every change made to the site, and each problem the first time it appears, is logged to `dropwp.log` in the folder (trimmed past 512 KB). The service's own output, such as crashes, goes to `~/Library/Logs/DropWP/`.
 
 ## 8. Commands
 
@@ -236,7 +236,7 @@ A problem with one file never blocks the others. The service retries failed file
 | `dropwp pause` / `dropwp resume` | Stops and restarts background syncing. `sync` still works while paused |
 | `dropwp info` | Shows the connected site, the post type folders and whether background sync is running |
 | `dropwp watch` | Runs the watcher in the foreground. This is what the service runs |
-| `dropwp disconnect` | Removes the service and the Keychain entry. Leaves the folder and the site untouched |
+| `dropwp disconnect` | Revokes the saved Application Password on the site, then removes the service and the Keychain entry. Leaves the folder and its posts untouched |
 
 Every command takes `--json` and never prompts when its input is not a terminal. `--folder <path>` points a command at a DropWP folder other than the one it runs in.
 
@@ -371,7 +371,8 @@ Built on 27 November 2026 in TypeScript on Node 20. The command is `dropwp`; `np
 
 - One slug per top-level folder, even for pages with different parents, so `pages/a/pricing.md` and `pages/b/pricing.md` cannot both exist.
 - Files sync one at a time. A first sync of several hundred large photos will be slow.
-- The background service's log in `~/Library/Logs/DropWP/` is not rotated.
+- The service's own output in `~/Library/Logs/DropWP/` is not rotated (`dropwp.log` in the folder is).
+- Post types a plugin keeps out of menus (`show_ui` or `show_in_nav_menus` off) are not offered as folders, even when viewable.
 - Not tested: a folder inside `~/Documents`, `~/Desktop` or iCloud Drive, where macOS privacy rules may stop the background service reading it. Folders under `~/DropWP/`, as the README suggests, are outside them.
 - The npm name `dropwp` is still unconfirmed on the public registry.
 

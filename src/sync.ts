@@ -1,3 +1,4 @@
+import { appendFolderLog, logLines } from './log.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { acquireLock, resolveCredentials } from './config.js';
@@ -797,7 +798,14 @@ export async function sync(options: SyncOptions): Promise<SyncOutcome> {
     const results = [...runner.results];
     if (!options.scope) results.push(...scan.folderErrors);
     results.push(...scan.ignored.filter((item) => inScope(options.scope, item.path)));
+    if (!options.dryRun) {
+      appendFolderLog(root, logLines(root, results, !!options.scope));
+      if (fatal) appendFolderLog(root, [`stopped: ${fatal.message}`], true);
+    }
     return { results: sortResults(results), fatal, retry: runner.retry };
+  } catch (error) {
+    if (error instanceof DropError && !options.dryRun) appendFolderLog(root, [`stopped: ${error.message}`], true);
+    throw error;
   } finally {
     release();
   }

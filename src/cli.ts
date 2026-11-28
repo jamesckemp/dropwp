@@ -3,13 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { connect } from './connect.js';
-import { findRoot, isPaused, keychainDelete, loadFolderConfig, pausedFile, resolveCredentials, unregisterFolder } from './config.js';
+import { findRoot, isPaused, keychainDelete, keychainGet, loadFolderConfig, pausedFile, resolveCredentials, unregisterFolder } from './config.js';
+import { appendFolderLog, folderLogPath } from './log.js';
 import { logPath, serviceStatus, uninstallService } from './service.js';
 import { loadSiteInfo } from './site.js';
 import { ensureSite, status, sync } from './sync.js';
 import { DropError, type FileResult } from './types.js';
 import { VERSION, toPosix } from './util.js';
 import { watch } from './watch.js';
+import { revokePassword } from './wp.js';
 
 const HELP = `dropwp ${VERSION}: a folder on your Mac is your WordPress site's content.
 
@@ -209,7 +211,8 @@ async function main(): Promise<number> {
         user: process.env.DROPWP_USER ?? config?.user ?? null,
         service: serviceStatus(root),
         paused: isPaused(root),
-        log: logPath(root),
+        log: folderLogPath(root),
+        service_log: logPath(root),
         post_types: Object.values(site?.types ?? {}).map((type) => ({
           folder: type.name === 'post' ? 'posts' : type.name === 'page' ? 'pages' : type.restBase,
           type: type.name,
@@ -254,11 +257,24 @@ async function main(): Promise<number> {
       const root = findRoot(values.folder, process.cwd());
       const config = loadFolderConfig(root);
       const service = uninstallService(root);
+      // Revoke the Application Password on the site first, while we still have it. Only the one DropWP saved
+      // in the Keychain: a password given in DROPWP_APP_PASSWORD belongs to whoever set it.
+      const saved = config ? keychainGet(config.site, config.user) : null;
+      const revoke = config && saved ? await revokePassword(config.apiRoot, config.user, saved) : { revoked: false, reason: 'No saved password.' };
       const password = config ? keychainDelete(config.site, config.user) : false;
       unregisterFolder(root);
       fs.rmSync(pausedFile(root), { force: true });
-      if (json) emit({ ok: true, folder: root, service_removed: service, password_removed: password });
-      else process.stdout.write(`Disconnected ${root}. The folder and the site were left as they are.\n`);
+      appendFolderLog(root, [`disconnected${revoke.revoked ? ', and the password was revoked on the site' : ''}`]);
+      if (json) emit({ ok: true, folder: root, service_removed: service, password_removed: password, password_revoked: revoke.revoked, ...(revoke.revoked ? {} : { revoke_error: revoke.reason }) });
+      else {
+        process.stdout.write(`Disconnected ${root}. The folder and its posts on the site were left as they are.\n`);
+        if (revoke.revoked) process.stdout.write('The DropWP password was revoked on the site.\n');
+        else if (saved && config) {
+          process.stdout.write(
+            `Could not revoke the password on the site (${revoke.reason}). Remove "DropWP" under Users → Profile → Application Passwords in wp-admin.\n`,
+          );
+        }
+      }
       return 0;
     }
 

@@ -27,6 +27,9 @@ const LOCAL_ERRORS = new Set([
   'slug_taken',
 ]);
 
+/** How long to leave a site alone that is still rate-limiting after DropWP has waited and retried. */
+const RATE_LIMITED_MS = 10 * 60_000;
+
 /** How often the site is checked for changes made there, when nothing in the folder changes. */
 const POLL_MS = Number(process.env.DROPWP_POLL_MS) || 60_000;
 
@@ -116,7 +119,8 @@ export async function watch(root: string): Promise<never> {
         log(`Stopped: ${outcome.fatal.message}`);
         if (!unreachable) notify(name, outcome.fatal.message);
         unreachable = true;
-        schedule(RETRY_MS);
+        // Still rate-limited after waiting: leave the site alone for longer.
+        schedule(outcome.fatal.code === 'rate_limited' ? RATE_LIMITED_MS : RETRY_MS);
       } else {
         unreachable = false;
         const siteErrors = problems.some((result) => result.state === 'error' && !LOCAL_ERRORS.has(result.error?.code ?? ''));

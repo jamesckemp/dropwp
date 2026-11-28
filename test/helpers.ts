@@ -157,7 +157,17 @@ export async function flakyProxy() {
   const target = new URL(site().url);
   let writes = 0;
   let dropAt = 0;
+  let refusals = 0;
+  let refused = 0;
   const server = http.createServer((req, res) => {
+    if (refusals > 0) {
+      refusals -= 1;
+      refused += 1;
+      req.resume();
+      res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '1' });
+      res.end(JSON.stringify({ code: 'too_many_requests', message: 'Slow down' }));
+      return;
+    }
     const chunks: Buffer[] = [];
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
@@ -188,6 +198,14 @@ export async function flakyProxy() {
     loseWrite(n: number) {
       writes = 0;
       dropAt = n;
+    },
+    /** Answer the next n requests with 429 Too Many Requests, as a rate-limiting host does. */
+    refuse(n: number) {
+      refusals = n;
+      refused = 0;
+    },
+    get refused() {
+      return refused;
     },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };

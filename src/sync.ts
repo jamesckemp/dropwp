@@ -1094,6 +1094,24 @@ class Runner {
         const rel = `${dir}/${slug}.md`;
         const key = `${type.name}/${slugify(slug)}`;
         const status = remote.status === 'future' ? 'publish' : remote.status;
+        const existing = byKey.get(key);
+        if (existing && !this.state.posts[key]) {
+          // A file with this name that DropWP does not track yet: most likely written by an import that was
+          // interrupted. If it says what the site says, finish bringing it in; otherwise the push reports it.
+          if (existing.desired && !brought.some((other) => other.key === key)) {
+            const media = await this.resolveMedia(existing, remote.id, false);
+            if (media && this.matches(remote, this.wanted(existing, this.content(existing, media)))) {
+              placed.set(remote.id, existing.path);
+              job.key = key;
+              job.changed = true;
+              if (dryRun) {
+                this.settled.add(key);
+                this.push(existing.path, 'pending', 'pull', { entry: existing, status });
+              } else brought.push(job);
+            }
+          }
+          continue;
+        }
         if (claimed.has(key) || !slugify(slug) || !FILE_STATUSES.includes(status)) {
           this.push(rel, 'error', 'none', {
             entry: null,

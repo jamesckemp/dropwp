@@ -51,7 +51,7 @@ function exitCodeFor(results: FileResult[]): number {
   return results.some((result) => result.state === 'error' || result.state === 'conflict' || result.state === 'held') ? 1 : 0;
 }
 
-function printResults(results: FileResult[], mode: 'status' | 'sync' | 'dry-run'): void {
+function printResults(results: FileResult[], mode: 'status' | 'sync' | 'dry-run', stopped = false): void {
   const lines: string[] = [];
   let unchanged = 0;
   for (const result of results) {
@@ -80,7 +80,9 @@ function printResults(results: FileResult[], mode: 'status' | 'sync' | 'dry-run'
   ]
     .filter(([n]) => (n as number) > 0)
     .map(([n, label]) => `${n} ${label}`);
-  if (results.length === 0) process.stdout.write('Nothing here yet. Add a Markdown file to posts/ or pages/.\n');
+  if (results.length === 0) {
+    if (!stopped) process.stdout.write('Nothing here yet. Add a Markdown file to posts/ or pages/.\n');
+  }
   else process.stdout.write(`${lines.length ? '\n' : ''}${parts.join(', ')}${unchanged && mode !== 'status' ? ` (${unchanged} unchanged)` : ''}.\n`);
 }
 
@@ -204,8 +206,8 @@ async function main(): Promise<number> {
       if (outcome.fatal) {
         if (json) emit({ error: { code: outcome.fatal.code, message: outcome.fatal.message }, files: outcome.results });
         else {
-          printResults(outcome.results, values['dry-run'] ? 'dry-run' : 'sync');
-          process.stderr.write(`\n${outcome.fatal.message}\n`);
+          printResults(outcome.results, values['dry-run'] ? 'dry-run' : 'sync', true);
+          process.stderr.write(`${outcome.results.length ? '\n' : ''}${outcome.fatal.message}\n`);
         }
         return 2;
       }
@@ -232,8 +234,8 @@ async function main(): Promise<number> {
       if (outcome.fatal) {
         if (json) emit({ error: { code: outcome.fatal.code, message: outcome.fatal.message }, files: outcome.results });
         else {
-          printResults(outcome.results, values['dry-run'] ? 'dry-run' : 'sync');
-          process.stderr.write(`\n${outcome.fatal.message}\n`);
+          printResults(outcome.results, values['dry-run'] ? 'dry-run' : 'sync', true);
+          process.stderr.write(`${outcome.results.length ? '\n' : ''}${outcome.fatal.message}\n`);
         }
         return 2;
       }

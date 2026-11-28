@@ -1,5 +1,5 @@
 import { DropError } from './types.js';
-import { VERSION } from './util.js';
+import { VERSION, sleep } from './util.js';
 
 export class WpError extends Error {
   code: string;
@@ -41,6 +41,9 @@ export function fatalToDropError(error: WpError, site: string): DropError {
 }
 
 type Query = Record<string, string | number | boolean | undefined>;
+
+/** How long to wait before each retry of a rate-limited request, when the site does not say. */
+const RATE_LIMIT_WAITS = (process.env.DROPWP_RATE_LIMIT_WAITS ?? '5000,15000,30000,60000').split(',').map(Number);
 
 interface RequestOptions {
   query?: Query;
@@ -100,19 +103,29 @@ export class WpClient {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(options.json);
     }
-    let response: Response;
-    try {
-      response = await fetch(buildUrl(this.apiRoot, route, options.query), {
-        method,
-        headers,
-        body,
-        signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
-      });
-    } catch (cause) {
-      const reason = cause instanceof Error ? ((cause.cause as Error | undefined)?.message ?? cause.message) : String(cause);
-      throw new WpError('unreachable', reason, 0, null, true);
+    // A host that rate-limits (WordPress.com does) refuses a burst of requests for a while. A refused request
+    // was not carried out, so wait as long as it asks, or a little longer each time, and try again.
+    for (let attempt = 0; ; attempt += 1) {
+      let response: Response;
+      try {
+        response = await fetch(buildUrl(this.apiRoot, route, options.query), {
+          method,
+          headers,
+          body,
+          signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
+        });
+      } catch (cause) {
+        const reason = cause instanceof Error ? ((cause.cause as Error | undefined)?.message ?? cause.message) : String(cause);
+        throw new WpError('unreachable', reason, 0, null, true);
+      }
+      if (response.status === 429 && attempt < RATE_LIMIT_WAITS.length) {
+        const asked = Number(response.headers.get('retry-after'));
+        await response.body?.cancel();
+        await sleep(Number.isFinite(asked) && asked > 0 ? Math.min(asked * 1000, 120_000) : RATE_LIMIT_WAITS[attempt]!);
+        continue;
+      }
+      return (await parseResponse(response)) as T;
     }
-    return (await parseResponse(response)) as T;
   }
 
   get<T = unknown>(route: string, query?: Query): Promise<T> {
@@ -159,10 +172,18 @@ interface RawIndex {
 }
 
 async function fetchIndex(url: string): Promise<{ index: RawIndex; finalUrl: string } | null> {
-  const response = await fetch(url, {
-    headers: { Accept: 'application/json', 'User-Agent': `dropwp/${VERSION}` },
-    signal: AbortSignal.timeout(30_000),
-  });
+  let response: Response;
+  for (let attempt = 0; ; attempt += 1) {
+    response = await fetch(url, {
+      headers: { Accept: 'application/json', 'User-Agent': `dropwp/${VERSION}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (response.status !== 429 || attempt >= RATE_LIMIT_WAITS.length) break;
+    const asked = Number(response.headers.get('retry-after'));
+    await response.body?.cancel();
+    await sleep(Number.isFinite(asked) && asked > 0 ? Math.min(asked * 1000, 120_000) : RATE_LIMIT_WAITS[attempt]!);
+  }
+  if (response.status === 429) throw new WpError('rate_limited', 'too many requests', 429);
   if (!response.ok) return null;
   try {
     const index = (await response.json()) as RawIndex;
@@ -196,6 +217,7 @@ export async function discover(siteInput: string): Promise<SiteIndex> {
     }
     if (!found) found = await fetchIndex(candidates[1]!);
   } catch (cause) {
+    if (cause instanceof WpError && cause.status === 429) throw new DropError('rate_limited', `${site} is rate-limiting requests. Try again in a few minutes.`, 2);
     const reason = cause instanceof Error ? ((cause.cause as Error | undefined)?.message ?? cause.message) : String(cause);
     throw new DropError('unreachable', `Could not reach ${site}: ${reason}`, 2);
   }

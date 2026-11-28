@@ -1091,6 +1091,42 @@ describe('Two-way sync', () => {
     expect(read(folder, `notes/${later}.md`)).toBe('---\ntitle: Written later\nstatus: publish\n---\n\nLater.\n');
   });
 
+  it('a rate-limited site is waited for, not given up on', async () => {
+    const proxy = await flakyProxy();
+    try {
+      const folder = tmpFolder();
+      const slug = uniq('patient');
+      write(folder, `posts/${slug}.md`, '# Patient\n');
+      proxy.refuse(3);
+      const run = await dropwp(folder, ['sync', '--json'], credsEnv({ DROPWP_SITE: proxy.url }));
+      expect(run.code, run.stdout).toBe(0);
+      expect(run.files[`posts/${slug}.md`]).toMatchObject({ state: 'synced', action: 'create' });
+      expect(proxy.refused).toBe(3);
+    } finally {
+      await proxy.close();
+    }
+  });
+
+  it('an import that was interrupted finishes on the next pass', async () => {
+    const folder = tmpFolder();
+    const slug = uniq('note-interrupted');
+    const tag = await wp('POST', 'wp/v2/tags', { name: uniq('Kept') });
+    const note = await wp('POST', 'wp/v2/notes', { title: 'Interrupted', slug, status: 'publish', tags: [tag.id], content: '<!-- wp:paragraph -->\n<p>Half way.</p>\n<!-- /wp:paragraph -->' });
+    expect((await dropwp(folder, ['import', 'notes', '--json'])).code).toBe(0);
+    // As if the pass stopped after writing the file but before recording it, and before writing its tags.
+    const rel = `notes/${slug}.md`;
+    const state = JSON.parse(fs.readFileSync(path.join(folder, '.dropwp', 'state.json'), 'utf8'));
+    delete state.posts[`note/${slug}`];
+    fs.writeFileSync(path.join(folder, '.dropwp', 'state.json'), JSON.stringify(state));
+    write(folder, rel, '---\ntitle: Interrupted\nstatus: publish\n---\n\nHalf way.\n');
+
+    const run = await sync(folder);
+    expect(run.code, run.stdout).toBe(0);
+    expect(run.files[rel]).toMatchObject({ state: 'synced', action: 'pull', id: note.id });
+    expect(read(folder, rel)).toContain(`tags: [${tag.name}]`);
+    expect((await getPost('notes', note.id)).modified_gmt).toBe(note.modified_gmt);
+  });
+
   it('import puts a child page in its parent page\'s folder, and a dry run changes nothing', async () => {
     const folder = tmpFolder();
     const [parent, child] = [uniq('guide-parent'), uniq('guide-child')];

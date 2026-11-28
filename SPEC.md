@@ -265,7 +265,7 @@ Exit codes: `0` everything synced, `1` at least one file is in `error`, `conflic
 
 ## 9. What makes it agent friendly
 
-- **One file explains everything.** `connect` writes `AGENTS.md` (and a `CLAUDE.md` that points to it) with the folder rules, the front matter keys, the site's post types and taxonomies, the commands and the safety rules below. It is written once and never overwritten.
+- **One file explains everything.** `connect` writes `AGENTS.md` (and a `CLAUDE.md` that points to it) with the folder rules, the front matter keys, the site's post types and taxonomies, the commands and the safety rules below. DropWP owns a marked section of it and rewrites that section on every sync, so it follows DropWP updates and the site's post types. Anything outside the markers is the person's and is never touched.
 - **A closed loop.** Write a file, run `dropwp sync --json`, read back the state, the URL and any errors.
 - **Look before publishing.** `dropwp sync --dry-run --json` shows exactly what a sync will do.
 - **Safe defaults.** New files are drafts. Deletes go to the trash. Bulk deletes are held. Conflicts are never overwritten.

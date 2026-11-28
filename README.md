@@ -33,6 +33,12 @@ syncs it.
 
 The site needs WordPress 5.6 or later, HTTPS, and Application Passwords left on (they are by default).
 
+## Update
+
+Pull and rebuild (`git pull && npm run build`), or once published, `npm update -g dropwp`. Nothing else: the
+background service notices within a minute and restarts on the new version, and the next sync refreshes the
+DropWP section of each folder's `AGENTS.md`. Notes you add outside that section are kept.
+
 ## Use
 
 ```

@@ -1,3 +1,4 @@
+import { writeAgentsMd } from './agentsmd.js';
 import { appendFolderLog, logLines } from './log.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -784,6 +785,7 @@ export async function sync(options: SyncOptions): Promise<SyncOutcome> {
       scan = await scanFolder(root, site, cache);
     }
     saveCache(root, cache);
+    if (!options.dryRun) writeAgentsMd(root, site);
 
     const state = loadState(root);
     const steps = buildPlan(scan, state, options.scope);

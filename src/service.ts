@@ -65,7 +65,7 @@ exit 78
 
 function plist(root: string): string {
   const env: Record<string, string> = { PATH: `${path.dirname(process.execPath)}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`, DROPWP_SERVICE: '1' };
-  for (const name of ['DROPWP_KEYCHAIN_SERVICE', 'DROPWP_CONFIG_DIR', 'DROPWP_LOG_DIR', 'DROPWP_NO_NOTIFY']) {
+  for (const name of ['DROPWP_KEYCHAIN_SERVICE', 'DROPWP_CONFIG_DIR', 'DROPWP_LOG_DIR', 'DROPWP_NO_NOTIFY', 'DROPWP_UPDATE_CHECK_MS']) {
     if (process.env[name]) env[name] = process.env[name]!;
   }
   const envXml = Object.entries(env)

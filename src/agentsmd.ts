@@ -1,7 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { folderNameFor, keyForTaxonomy } from './site.js';
 import type { SiteInfo } from './types.js';
 
-/** The one file an agent reads to use this folder. Written once by `connect` and never overwritten. */
+/** The rules an agent reads to use this folder. Kept current inside AGENTS.md by `writeAgentsMd`. */
 export function agentsMd(site: SiteInfo): string {
   const rows = Object.values(site.types).map((type) => {
     const folder = type.name === 'post' ? 'posts' : type.name === 'page' ? 'pages' : folderNameFor(type);
@@ -184,3 +186,40 @@ whole folder, so preview with a dry run first.
 
 export const CLAUDE_MD = `@AGENTS.md
 `;
+
+const START = '<!-- dropwp:start: DropWP rewrites this section when it updates. Add your own notes outside it. -->';
+const END = '<!-- dropwp:end -->';
+const TITLE = '# This folder is the content of a WordPress site';
+
+/**
+ * Writes the DropWP section of AGENTS.md, leaving everything outside it alone. Called by `connect` and on every
+ * sync, so the rules follow DropWP updates and the site's post types. Returns true when the file changed.
+ */
+export function writeAgentsMd(root: string, site: SiteInfo): boolean {
+  const file = path.join(root, 'AGENTS.md');
+  const block = `${START}\n${agentsMd(site).trimEnd()}\n${END}`;
+  let existing: string | null = null;
+  try {
+    existing = fs.readFileSync(file, 'utf8');
+  } catch {
+    /* no file yet */
+  }
+  let next: string;
+  const start = existing?.indexOf(START) ?? -1;
+  const end = existing?.indexOf(END) ?? -1;
+  if (existing === null) next = `${block}\n`;
+  else if (start !== -1 && end > start) next = existing.slice(0, start) + block + existing.slice(end + END.length);
+  else if (existing.startsWith(TITLE)) {
+    // Written whole by an earlier version, so there is no telling the rules from anything added: keep a copy.
+    fs.mkdirSync(path.join(root, '.dropwp'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.dropwp', 'AGENTS.md.before-update'), existing);
+    next = `${block}\n`;
+  } else next = `${block}\n\n${existing}`;
+  if (next === existing) return false;
+  try {
+    fs.writeFileSync(file, next);
+    return true;
+  } catch {
+    return false;
+  }
+}

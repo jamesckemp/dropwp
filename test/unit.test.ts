@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import os from 'node:os';
+import { writeAgentsMd } from '../src/agentsmd.js';
 import { completionScript, installCompletion } from '../src/completion.js';
 import { parseDate } from '../src/fields.js';
 import { parseFrontMatter } from '../src/frontmatter.js';
@@ -117,5 +118,46 @@ describe('tab completion', () => {
     expect(fs.readFileSync(path.join(config, 'completion.zsh'), 'utf8')).toBe(completionScript('zsh'));
     expect(installCompletion(config, home, '/bin/bash')?.file).toBe(path.join(home, '.bash_profile'));
     expect(installCompletion(config, home, '/usr/local/bin/fish')).toBeNull();
+  });
+});
+
+describe('AGENTS.md', () => {
+  const site = (types: string[]): any => ({
+    name: 'Test',
+    home: 'https://example.com',
+    url: 'https://example.com',
+    apiRoot: 'https://example.com/wp-json/',
+    fetchedAt: new Date().toISOString(),
+    taxonomies: {},
+    types: Object.fromEntries(types.map((name) => [name, { name, restBase: `${name}s`, label: name, hierarchical: false, taxonomies: [], supports: ['thumbnail'] }])),
+  });
+
+  it('keeps its own section current and leaves everything else alone', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dropwp-agents-'));
+    const file = path.join(root, 'AGENTS.md');
+    expect(writeAgentsMd(root, site(['post']))).toBe(true);
+    expect(writeAgentsMd(root, site(['post']))).toBe(false);
+    fs.writeFileSync(file, `My notes first.\n\n${fs.readFileSync(file, 'utf8')}\nAnd after.\n`);
+    expect(writeAgentsMd(root, site(['post', 'recipe']))).toBe(true);
+    const text = fs.readFileSync(file, 'utf8');
+    expect(text).toContain('`recipes/`');
+    expect(text.startsWith('My notes first.')).toBe(true);
+    expect(text.trimEnd().endsWith('And after.')).toBe(true);
+    expect(text.match(/dropwp:start/g)).toHaveLength(1);
+  });
+
+  it('replaces a file from an earlier version, keeping a copy, and puts its section above a file of your own', () => {
+    const old = fs.mkdtempSync(path.join(os.tmpdir(), 'dropwp-agents-'));
+    fs.writeFileSync(path.join(old, 'AGENTS.md'), '# This folder is the content of a WordPress site\n\nOld rules.\n');
+    writeAgentsMd(old, site(['post']));
+    expect(fs.readFileSync(path.join(old, 'AGENTS.md'), 'utf8')).not.toContain('Old rules.');
+    expect(fs.readFileSync(path.join(old, '.dropwp', 'AGENTS.md.before-update'), 'utf8')).toContain('Old rules.');
+
+    const mine = fs.mkdtempSync(path.join(os.tmpdir(), 'dropwp-agents-'));
+    fs.writeFileSync(path.join(mine, 'AGENTS.md'), '# My project\n\nMy rules.\n');
+    writeAgentsMd(mine, site(['post']));
+    const text = fs.readFileSync(path.join(mine, 'AGENTS.md'), 'utf8');
+    expect(text.startsWith('<!-- dropwp:start')).toBe(true);
+    expect(text).toContain('My rules.');
   });
 });

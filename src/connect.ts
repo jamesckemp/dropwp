@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { CLAUDE_MD, agentsMd } from './agentsmd.js';
+import { CLAUDE_MD, writeAgentsMd } from './agentsmd.js';
 import { dotDir, isMac, keychainSet, loadFolderConfig, registerFolder, saveFolderConfig } from './config.js';
 import { installService, type ServiceStatus } from './service.js';
 import { fetchSiteInfo, folderNameFor, saveSiteInfo } from './site.js';
@@ -166,9 +166,9 @@ export async function connect(options: ConnectOptions): Promise<ConnectResult> {
     const file = path.join(real, name);
     if (!fs.existsSync(file)) fs.writeFileSync(file, content);
   };
-  write('AGENTS.md', agentsMd(info));
+  writeAgentsMd(real, info);
   write('CLAUDE.md', CLAUDE_MD);
-  write(path.join('.dropwp', '.gitignore'), 'cache.json\nlock\npaused\n');
+  write(path.join('.dropwp', '.gitignore'), 'cache.json\nlock\npaused\nlogged.json\n');
   registerFolder(real, base);
 
   // 7. The background service.

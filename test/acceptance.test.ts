@@ -40,7 +40,7 @@ describe('Setup', () => {
     const signsIn = async (password: string) =>
       (await fetch(`${s.url}/wp-json/wp/v2/users/me`, { headers: { Authorization: `Basic ${Buffer.from(`${s.user}:${password}`).toString('base64')}` } })).status === 200;
     expect(await signsIn(own)).toBe(true);
-    const connectEnv = baseEnv({ DROPWP_APP_PASSWORD: own });
+    const connectEnv = baseEnv({ DROPWP_APP_PASSWORD: own, DROPWP_UPDATE_CHECK_MS: '1000' });
     const plain = baseEnv();
 
     try {
@@ -72,7 +72,18 @@ describe('Setup', () => {
       // A plugin's internal type, viewable but kept out of menus, is not offered.
       expect(agents).not.toContain('`internals/`');
 
-      // Safe to run again, and it never overwrites AGENTS.md. With no folder given, it connects the current one.
+      // When DropWP is updated, the service restarts itself on the new version.
+      const serviceLog = () => {
+        const dir = connectEnv.DROPWP_LOG_DIR!;
+        return fs.readdirSync(dir).map((name) => fs.readFileSync(path.join(dir, name), 'utf8')).join('');
+      };
+      const watching = () => (serviceLog().match(/Watching /g) ?? []).length;
+      const before = watching();
+      const now = new Date();
+      fs.utimesSync(path.join(path.dirname(CLI), 'sync.js'), now, now);
+      await waitFor(async () => serviceLog().includes('DropWP was updated') && watching() > before, 60_000, 1000);
+
+      // Safe to run again, and it never overwrites what you add to AGENTS.md. With no folder given, it connects the current one.
       fs.appendFileSync(path.join(root, 'AGENTS.md'), '\nMy own note.\n');
       const again = await dropwp(root, ['connect', s.url, '--user', s.user, '--json', '--no-browser'], connectEnv);
       expect(again.json).toMatchObject({ ok: true, service: 'running', folder: root });

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isMac, isPaused } from './config.js';
 import { describeResult, LOG_NAME } from './log.js';
 import { sync } from './sync.js';
@@ -25,6 +26,20 @@ const LOCAL_ERRORS = new Set([
   'unknown_type',
   'slug_taken',
 ]);
+
+/** How often the service checks whether DropWP has been updated. */
+const UPDATE_CHECK_MS = Number(process.env.DROPWP_UPDATE_CHECK_MS) || 60_000;
+
+/** Changes whenever DropWP is updated or rebuilt, or removed. */
+function installedStamp(): string {
+  const dist = path.dirname(fileURLToPath(import.meta.url));
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(dist, '..', 'package.json'), 'utf8')) as { version?: string };
+    return `${pkg.version} ${fs.statSync(path.join(dist, 'cli.js')).mtimeMs} ${fs.statSync(path.join(dist, 'sync.js')).mtimeMs}`;
+  } catch {
+    return 'missing';
+  }
+}
 
 function log(line: string): void {
   process.stdout.write(`${new Date().toISOString()} ${line}\n`);
@@ -131,6 +146,16 @@ export async function watch(root: string): Promise<never> {
   fs.watch(root, { recursive: true }, (_event, file) => {
     if (relevant(typeof file === 'string' ? file : null)) schedule(QUIET_MS);
   });
+
+  // Under the background service, stop when DropWP itself is updated: launchd starts the new version.
+  if (process.env.DROPWP_SERVICE) {
+    const installed = installedStamp();
+    setInterval(() => {
+      if (running || installedStamp() === installed) return;
+      log('DropWP was updated. Restarting with the new version.');
+      process.exit(0);
+    }, UPDATE_CHECK_MS).unref();
+  }
 
   log(`Watching ${root}`);
   await pass();

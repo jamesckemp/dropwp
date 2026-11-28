@@ -14,7 +14,7 @@ import { watch } from './watch.js';
 const HELP = `dropwp ${VERSION}: a folder on your Mac is your WordPress site's content.
 
 Usage
-  dropwp connect <site> [folder]   Connect a folder to a site (default folder: ~/DropWP/<site>)
+  dropwp connect <site> [folder]   Connect a folder to a site (default folder: the current one)
   dropwp status [path]             Show every file's state, without contacting the site
   dropwp sync [path]               Sync now and wait for it to finish
   dropwp pause | resume            Stop or restart background syncing

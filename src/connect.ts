@@ -66,6 +66,16 @@ export async function connect(options: ConnectOptions): Promise<ConnectResult> {
   const interactive = !!process.stdin.isTTY && !!process.stdout.isTTY;
   const site = normaliseSite(options.site);
 
+  // 0. The folder: the one given, or the current one. Never the home folder or the disk itself.
+  const root = path.resolve(options.folder ?? process.cwd());
+  if (root === path.parse(root).root || root === path.resolve(os.homedir())) {
+    throw new DropError(
+      'unsafe_folder',
+      `${root} is too broad to sync. Make a folder for the site and run connect inside it, or give one: dropwp connect ${options.site} ~/DropWP/site. Nothing was created.`,
+      2,
+    );
+  }
+
   // 1. Find the site's REST API and its Application Passwords screen.
   const index = await discover(site);
   if (!index.authUrl) {
@@ -140,7 +150,6 @@ export async function connect(options: ConnectOptions): Promise<ConnectResult> {
   }
 
   // 6. The folder.
-  const root = path.resolve(options.folder ?? path.join(os.homedir(), 'DropWP', new URL(base).host.replace(/:/g, '-')));
   fs.mkdirSync(root, { recursive: true });
   const real = fs.realpathSync(root);
   const previous = loadFolderConfig(real);

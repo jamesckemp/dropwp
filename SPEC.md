@@ -65,7 +65,7 @@ dropwp connect example.com
 3. Opens the browser at the site's "Authorise application" screen with the app name filled in. The user clicks approve and WordPress shows a password.
 4. Asks the user to paste that password. Verifies it and checks the user can publish posts and upload files.
 5. Saves the password in the macOS Keychain. It is never written into the folder.
-6. Creates the folder (default `~/DropWP/example.com`, or a path given as a second argument) with `posts/`, `pages/`, `AGENTS.md`, `CLAUDE.md` and `.dropwp/`. `AGENTS.md` lists the site's other post types and their taxonomies, so a folder for one can be added by hand.
+6. Sets up the folder (default the current folder, or a path given as a second argument, which is created if missing; the home folder and `/` are refused before anything else happens) with `posts/`, `pages/`, `AGENTS.md`, `CLAUDE.md` and `.dropwp/`. `AGENTS.md` lists the site's other post types and their taxonomies, so a folder for one can be added by hand.
 7. Installs and starts the background service, then prints the folder path and one example to try.
 
 Setup budget: one command, one browser click, two prompts, under two minutes.
@@ -372,7 +372,7 @@ Built on 27 November 2026 in TypeScript on Node 20. The command is `dropwp`; `np
 - One slug per top-level folder, even for pages with different parents, so `pages/a/pricing.md` and `pages/b/pricing.md` cannot both exist.
 - Files sync one at a time. A first sync of several hundred large photos will be slow.
 - The background service's log in `~/Library/Logs/DropWP/` is not rotated.
-- Not tested: a folder inside `~/Documents`, `~/Desktop` or iCloud Drive, where macOS privacy rules may stop the background service reading it. The default `~/DropWP/` is outside them.
+- Not tested: a folder inside `~/Documents`, `~/Desktop` or iCloud Drive, where macOS privacy rules may stop the background service reading it. Folders under `~/DropWP/`, as the README suggests, are outside them.
 - The npm name `dropwp` is still unconfirmed on the public registry.
 
 **Not yet done:** a run against a real site, and publishing to npm.

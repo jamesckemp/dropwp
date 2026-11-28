@@ -64,10 +64,10 @@ describe('Setup', () => {
       const agents = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
       expect(agents).toMatch(/`photos\/`.*`photo`.*`series`/);
 
-      // Safe to run again, and it never overwrites AGENTS.md.
+      // Safe to run again, and it never overwrites AGENTS.md. With no folder given, it connects the current one.
       fs.appendFileSync(path.join(root, 'AGENTS.md'), '\nMy own note.\n');
-      const again = await dropwp(root, ['connect', s.url, root, '--user', s.user, '--json', '--no-browser'], connectEnv);
-      expect(again.json).toMatchObject({ ok: true, service: 'running' });
+      const again = await dropwp(root, ['connect', s.url, '--user', s.user, '--json', '--no-browser'], connectEnv);
+      expect(again.json).toMatchObject({ ok: true, service: 'running', folder: root });
       expect(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8')).toContain('My own note.');
 
       // disconnect removes the service and the saved password, and leaves the folder alone.
@@ -95,6 +95,14 @@ describe('Setup', () => {
     } finally {
       await fake.close();
     }
+  });
+
+  it('connect in the home folder is refused before anything happens', async () => {
+    const home = tmpFolder('home');
+    const run = await dropwp(home, ['connect', 'http://127.0.0.1:1', '--user', 'someone', '--json', '--no-service'], baseEnv({ HOME: home, DROPWP_APP_PASSWORD: 'x' }));
+    expect(run.code).toBe(2);
+    expect(run.json.error.code).toBe('unsafe_folder');
+    expect(fs.readdirSync(home)).toEqual([]);
   });
 
   it('3: with the three environment variables and no terminal, sync works without a browser or a prompt', async () => {

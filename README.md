@@ -18,15 +18,17 @@ npm run build
 npm link
 ```
 
-Then connect a folder to a site:
+Then, in the folder you want to sync, connect it to a site:
 
 ```
+mkdir -p ~/DropWP/example.com && cd ~/DropWP/example.com
 dropwp connect example.com
 ```
 
-That asks for your WordPress username, opens the site's "Authorise application" screen, and asks you to paste the
-password WordPress shows. The password goes in the macOS Keychain. You get a folder at `~/DropWP/example.com` and a
-background service that syncs it.
+Or give the folder instead: `dropwp connect example.com ~/DropWP/example.com`. That asks for your WordPress
+username, opens the site's "Authorise application" screen, and asks you to paste the password WordPress shows. The
+password goes in the macOS Keychain. The folder gets `posts/`, `pages/` and `AGENTS.md`, and a background service
+syncs it.
 
 The site needs WordPress 5.6 or later, HTTPS, and Application Passwords left on (they are by default).
 

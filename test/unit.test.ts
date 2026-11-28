@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import os from 'node:os';
+import { completionScript, installCompletion } from '../src/completion.js';
 import { parseDate } from '../src/fields.js';
 import { parseFrontMatter } from '../src/frontmatter.js';
 import { parseBody, renderBlocks } from '../src/markdown.js';
@@ -99,5 +101,21 @@ describe('site addresses', () => {
   it('builds REST URLs for pretty and plain permalinks', () => {
     expect(buildUrl('https://example.com/wp-json/', 'wp/v2/posts', { slug: 'a b' })).toBe('https://example.com/wp-json/wp/v2/posts?slug=a+b');
     expect(buildUrl('https://example.com/?rest_route=/', 'wp/v2/posts', { slug: 'x' })).toBe('https://example.com/?rest_route=%2Fwp%2Fv2%2Fposts&slug=x');
+  });
+});
+
+describe('tab completion', () => {
+  it('connect adds one line to the shell startup file, once, and keeps what was there', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dropwp-home-'));
+    const config = path.join(home, 'config dir');
+    fs.writeFileSync(path.join(home, '.zshrc'), 'export EDITOR=vim');
+    expect(installCompletion(config, home, '/bin/zsh')).toEqual({ file: path.join(home, '.zshrc'), added: true });
+    expect(installCompletion(config, home, '/bin/zsh')).toEqual({ file: path.join(home, '.zshrc'), added: false });
+    const rc = fs.readFileSync(path.join(home, '.zshrc'), 'utf8');
+    expect(rc.startsWith('export EDITOR=vim\n')).toBe(true);
+    expect(rc.match(/DropWP tab completion/g)).toHaveLength(1);
+    expect(fs.readFileSync(path.join(config, 'completion.zsh'), 'utf8')).toBe(completionScript('zsh'));
+    expect(installCompletion(config, home, '/bin/bash')?.file).toBe(path.join(home, '.bash_profile'));
+    expect(installCompletion(config, home, '/usr/local/bin/fish')).toBeNull();
   });
 });

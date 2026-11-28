@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { completionScript, installCompletion } from './completion.js';
 import { connect } from './connect.js';
-import { findRoot, isPaused, keychainDelete, keychainGet, loadFolderConfig, pausedFile, resolveCredentials, unregisterFolder } from './config.js';
+import { configDir, findRoot, isPaused, keychainDelete, keychainGet, loadFolderConfig, pausedFile, resolveCredentials, unregisterFolder } from './config.js';
 import { appendFolderLog, folderLogPath } from './log.js';
 import { logPath, serviceStatus, uninstallService } from './service.js';
 import { loadSiteInfo } from './site.js';
@@ -23,6 +25,7 @@ Usage
   dropwp info                      Show the connected site and whether background sync is running
   dropwp watch                     Sync whenever the folder changes (what the background service runs)
   dropwp disconnect                Remove the background service and the saved password
+  dropwp completion zsh|bash       Print the tab completion script (connect sets it up for you)
 
 Options
   --json             Machine-readable output, on every command
@@ -144,6 +147,8 @@ async function main(): Promise<number> {
           if (!json) process.stdout.write(`${line}\n`);
         },
       });
+      // Tab completion is set up here, as part of setup, but only for a person at a terminal.
+      const completion = !json && process.stdin.isTTY && process.stdout.isTTY ? installCompletion(configDir(), os.homedir()) : null;
       if (json) emit(result);
       else {
         const others = result.post_types.filter((type) => type.folder !== 'posts' && type.folder !== 'pages');
@@ -158,6 +163,7 @@ async function main(): Promise<number> {
             others.length ? `This site also has: ${others.map((type) => `${type.folder}/`).join(', ')}. Create a folder with that name to use one.` : '',
             `\nTry it:\n  echo "# Hello from my folder" > "${path.join(result.folder, 'posts', 'hello.md')}"\n  dropwp status --folder "${result.folder}"\n`,
             'New files are drafts until they say `status: publish`. AGENTS.md in the folder explains everything.',
+            completion?.added ? `Tab completion for dropwp was added to ${completion.file.replace(os.homedir(), '~')}. Open a new terminal to use it.` : '',
           ]
             .filter(Boolean)
             .join('\n') + '\n',
@@ -250,6 +256,13 @@ async function main(): Promise<number> {
       const root = findRoot(values.folder, process.cwd());
       resolveCredentials(root);
       await watch(root);
+      return 0;
+    }
+
+    case 'completion': {
+      const script = completionScript(args[0] ?? path.basename(process.env.SHELL ?? ''));
+      if (!script) throw new DropError('usage', 'Usage: dropwp completion zsh|bash', 2);
+      process.stdout.write(script);
       return 0;
     }
 

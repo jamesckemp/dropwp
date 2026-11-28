@@ -27,7 +27,8 @@ dropwp connect example.com
 
 Or give the folder instead: `dropwp connect example.com ~/DropWP/example.com`. That asks for your WordPress
 username, opens the site's "Authorise application" screen, and asks you to paste the password WordPress shows. The
-password goes in the macOS Keychain. The folder gets `posts/`, `pages/` and `AGENTS.md`, and a background service
+password goes in the macOS Keychain. It also turns on tab completion for `dropwp` in zsh or bash, by adding one line
+to `~/.zshrc` or `~/.bash_profile`. The folder gets `posts/`, `pages/` and `AGENTS.md`, and a background service
 syncs it.
 
 The site needs WordPress 5.6 or later, HTTPS, and Application Passwords left on (they are by default).
@@ -67,6 +68,7 @@ in wp-admin is never overwritten: the file is marked as a conflict until you run
 | `dropwp info` | The connected site and whether background sync is running |
 | `dropwp watch` | Syncs on every change, in the foreground |
 | `dropwp disconnect` | Removes the service, and revokes and deletes the saved password |
+| `dropwp completion zsh\|bash` | Prints the tab completion script. `connect` sets it up for you |
 
 Every command takes `--json`. The full rules are in the `AGENTS.md` that `connect` writes into the folder, and in
 [SPEC.md](SPEC.md).

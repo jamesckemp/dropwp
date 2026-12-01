@@ -225,6 +225,9 @@ export async function discover(siteInput: string): Promise<SiteIndex> {
     throw new DropError('not_wordpress', `No WordPress REST API found at ${site}. Check the address, and that the REST API is not blocked.`, 2);
   }
   const { index, finalUrl } = found;
+  if (site.startsWith('https://') && !finalUrl.startsWith('https://')) {
+    throw new DropError('insecure_redirect', `${site} sent its REST API to an address without HTTPS (${finalUrl}). DropWP will not send a password there.`, 2);
+  }
   const apiRoot = finalUrl.includes('rest_route=') ? `${finalUrl.split('?')[0]}?rest_route=/` : finalUrl.replace(/\/*$/, '/');
   return {
     apiRoot,

@@ -18,6 +18,22 @@ export function stableStringify(value: unknown): string {
 }
 
 /** Filename to slug, following WordPress's sanitize_title closely enough that the site keeps what we send. */
+/**
+ * A slug the site sent, as a filename. WordPress keeps percent-encoded octets in slugs, so a decoded slug can hold
+ * a slash or dots; anything that could leave its folder is slugified instead.
+ */
+export function safeSlug(raw: string): string {
+  let slug = raw;
+  try {
+    slug = decodeURIComponent(raw);
+  } catch {
+    /* keep it as it is */
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[/\\\x00-\x1f]/.test(slug) || slug.startsWith('.')) return slugify(slug);
+  return slug;
+}
+
 export function slugify(name: string): string {
   let s = name.normalize('NFD').replace(/[̀-ͯ]/g, '').normalize('NFC');
   s = s.toLowerCase();

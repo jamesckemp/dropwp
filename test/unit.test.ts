@@ -9,7 +9,7 @@ import { parseBlocks } from '../src/blocks.js';
 import { parseFrontMatter, rewriteFile } from '../src/frontmatter.js';
 import { toMarkdown } from '../src/tomarkdown.js';
 import { parseBody, renderBlocks } from '../src/markdown.js';
-import { escapeText, humanise, slugify } from '../src/util.js';
+import { escapeText, humanise, safeSlug, slugify } from '../src/util.js';
 import { buildUrl, normaliseSite } from '../src/wp.js';
 import { FIXTURES } from './helpers.js';
 // @ts-expect-error plain JavaScript helper shared with the block validator tool
@@ -248,5 +248,17 @@ describe('rewriting a file', () => {
     expect(rewriteFile('Just text.\n', { status: 'publish' }, 'New text.')).toBe('---\nstatus: publish\n---\n\nNew text.\n');
     expect(rewriteFile('---\nstatus: draft\n---\nText\n', { status: undefined }, null)).toBe('Text\n');
     expect(rewriteFile('Same.\n', {}, null)).toBe('Same.\n');
+  });
+});
+
+describe('slugs from the site', () => {
+  it('never become a path outside the folder', () => {
+    expect(safeSlug('hello-world')).toBe('hello-world');
+    expect(safeSlug('caf%C3%A9')).toBe('café');
+    for (const bad of ['%2e%2e%2f%2e%2e%2fescape', '..%2fescape', '%2fetc%2fpasswd', 'a%5Cb', '.hidden', 'a%00b']) {
+      const slug = safeSlug(bad);
+      expect(slug).not.toMatch(/[/\\\x00]|^\./);
+      expect(slug.length).toBeGreaterThan(0);
+    }
   });
 });

@@ -12,7 +12,7 @@ import { fetchSiteInfo, folderNameFor, keyForTaxonomy, loadSiteInfo, resolveFold
 import { loadCache, loadState, saveCache, saveState, type Cache, type MediaState, type PostState, type State } from './state.js';
 import { toMarkdown, type Converted } from './tomarkdown.js';
 import { DropError, type Action, type Credentials, type FileError, type FileResult, type FileState, type SiteInfo, type SiteTaxonomy, type SiteType, type Warning } from './types.js';
-import { IMAGE_EXTENSIONS, MIME_TYPES, decodeEntities, escapeText, humanise, sha256, sleep, slugify, stableStringify, writeFileAtomic } from './util.js';
+import { IMAGE_EXTENSIONS, MIME_TYPES, decodeEntities, escapeText, humanise, safeSlug, sha256, sleep, slugify, stableStringify, writeFileAtomic } from './util.js';
 import { WpClient, WpError, discover, fatalToDropError, isFatal } from './wp.js';
 
 export interface SyncOptions {
@@ -243,12 +243,7 @@ function stem(rel: string): string {
 }
 
 function remoteSlug(remote: { slug?: string; generated_slug?: string }): string {
-  const slug = remote.slug || remote.generated_slug || '';
-  try {
-    return decodeURIComponent(slug);
-  } catch {
-    return slug;
-  }
+  return safeSlug(remote.slug || remote.generated_slug || '');
 }
 
 /** A title written as the opening `# heading`, with the characters Markdown would read as formatting escaped. */

@@ -11,6 +11,29 @@ Version 0.1.0, early but in daily use. [SPEC.md](SPEC.md) describes exactly how 
 
 ## Set up
 
+### With a coding agent
+
+Paste this into Claude Code, Codex or a similar agent running on your Mac:
+
+```
+Set up DropWP (https://github.com/jamesckemp/dropwp) so I can sync a folder of Markdown with my WordPress site.
+
+1. Ask me for my site's address, my WordPress username, and the folder to sync (suggest ~/DropWP/<site>).
+2. Check Node 20 or later is installed. Clone the repo into ~/.dropwp-src (or pull it if it is already there),
+   then run `npm install`, `npm run build` and `npm link`. Check `dropwp --version` works.
+3. Create the folder. Then give me this command to run in my own terminal, filled in, and wait for me to say
+   it's done: dropwp connect <site> <folder> --user <username>
+   It opens WordPress in my browser and asks me to paste a password. Don't run it yourself and don't ask me
+   for the password: it must not pass through this chat.
+4. Run `dropwp info --json --folder <folder>` and check the site is connected and background sync is running.
+5. Ask whether I want my existing posts and pages in the folder. If so, run `dropwp import --dry-run --json`
+   in the folder, tell me what it would bring in, and run `dropwp import --json` if I agree.
+6. Tell me tab completion is available by adding `eval "$(dropwp completion zsh)"` to ~/.zshrc, and offer to
+   add it. Then read AGENTS.md in the folder and give me a short summary of how to publish a post.
+```
+
+### By hand
+
 Until it is published to npm, install it from source:
 
 ```

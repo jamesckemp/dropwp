@@ -1,6 +1,6 @@
 # DropWP: MVP spec
 
-Working name. Status: built as version 0.1.0 on 27 November 2026 and passing its acceptance tests against a local test site (section 13). Not yet run against a real site. Source brief: https://claude.ai/artifact/WA5uTnRLtXPsMw8G73Yxon
+Status: version 0.1.0, built in November 2026. It passes its acceptance tests against a local test site (section 13) and is in use on a real WordPress.com site.
 
 ## 1. What it is
 

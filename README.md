@@ -4,8 +4,10 @@ A folder on your Mac is your WordPress site's content. Save a Markdown file into
 Drop a photo beside it and that is the post's image. Edit a post in wp-admin and its file is updated. A background
 service keeps the two in step. Nothing is installed on the site.
 
-Working name. Version 0.1.0 is the MVP described in [SPEC.md](SPEC.md). It has only been run against a local
-test site so far.
+It runs on macOS: the password is kept in the Keychain and background sync is a LaunchAgent. On Linux or in CI,
+`dropwp sync` works with the password in the environment (see below), without the background service.
+
+Version 0.1.0, early but in daily use. [SPEC.md](SPEC.md) describes exactly how it behaves.
 
 ## Set up
 
@@ -26,8 +28,7 @@ dropwp connect example.com
 
 Or give the folder instead: `dropwp connect example.com ~/DropWP/example.com`. That asks for your WordPress
 username, opens the site's "Authorise application" screen, and asks you to paste the password WordPress shows. The
-password goes in the macOS Keychain. It also turns on tab completion for `dropwp` in zsh or bash, by adding one line
-to `~/.zshrc` or `~/.bash_profile`. The folder gets `posts/`, `pages/` and `AGENTS.md`, and a background service
+password goes in the macOS Keychain. The folder gets `posts/`, `pages/` and `AGENTS.md`, and a background service
 syncs it.
 
 To bring the posts and pages already on the site into the folder:
@@ -93,7 +94,7 @@ and become blocks the next time their file is edited.
 | `dropwp info` | The connected site and whether background sync is running |
 | `dropwp watch` | Syncs on every change, in the foreground |
 | `dropwp disconnect` | Removes the service, and revokes and deletes the saved password |
-| `dropwp completion zsh\|bash` | Prints the tab completion script. `connect` sets it up for you |
+| `dropwp completion zsh\|bash` | Prints the tab completion script. Add `eval "$(dropwp completion zsh)"` to `~/.zshrc` to use it |
 
 Every command takes `--json`. The full rules are in the `AGENTS.md` that `connect` writes into the folder, and in
 [SPEC.md](SPEC.md).
@@ -130,3 +131,7 @@ The block markup DropWP writes is checked against WordPress's own block validato
 | `src/wp.ts`, `src/site.ts` | The REST client, and the site's post types and taxonomies |
 | `src/connect.ts`, `src/service.ts`, `src/watch.ts` | Setup, the LaunchAgent, and the watcher it runs |
 | `src/agentsmd.ts` | The `AGENTS.md` written into each folder |
+
+## Licence
+
+GPL-2.0-or-later, like WordPress. See [LICENSE](LICENSE).

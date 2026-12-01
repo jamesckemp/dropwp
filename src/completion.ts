@@ -1,7 +1,4 @@
-import fs from 'node:fs';
-import path from 'node:path';
-
-/** Tab completion for zsh and bash. `connect` installs it; `dropwp completion zsh` prints it. */
+/** Tab completion for zsh and bash. `dropwp completion zsh` prints it, to be loaded from the shell's startup file. */
 
 const COMMANDS: [string, string][] = [
   ['connect', 'Connect a folder to a site'],
@@ -116,25 +113,10 @@ export function completionScript(shell: string | undefined): string | null {
   return null;
 }
 
-/**
- * Part of `connect`: saves the script for the user's shell and sources it from their shell's startup file,
- * once. Returns the startup file when it was changed, so `connect` can say so. Never throws.
- */
-export function installCompletion(configDir: string, home: string, shellPath = process.env.SHELL ?? ''): { file: string; added: boolean } | null {
+/** The line to add to the shell's startup file, or null for a shell without completion. */
+export function completionHint(shellPath = process.env.SHELL ?? ''): { file: string; line: string } | null {
   const shell = shellPath.split('/').pop();
-  const script = completionScript(shell);
-  if (!script || (shell !== 'zsh' && shell !== 'bash')) return null;
-  try {
-    const target = `${configDir}/completion.${shell}`;
-    fs.mkdirSync(configDir, { recursive: true });
-    fs.writeFileSync(target, script);
-    const rc = path.join(home, shell === 'zsh' ? '.zshrc' : '.bash_profile');
-    const existing = fs.existsSync(rc) ? fs.readFileSync(rc, 'utf8') : '';
-    if (existing.includes(target)) return { file: rc, added: false };
-    const line = `[ -f '${target.replace(/'/g, `'\\''`)}' ] && source '${target.replace(/'/g, `'\\''`)}'  # DropWP tab completion`;
-    fs.appendFileSync(rc, `${existing && !existing.endsWith('\n') ? '\n' : ''}${line}\n`);
-    return { file: rc, added: true };
-  } catch {
-    return null;
-  }
+  if (shell === 'zsh') return { file: '~/.zshrc', line: 'eval "$(dropwp completion zsh)"' };
+  if (shell === 'bash') return { file: '~/.bash_profile', line: 'eval "$(dropwp completion bash)"' };
+  return null;
 }

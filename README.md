@@ -11,9 +11,11 @@ Version 0.1.0, early but in daily use. [SPEC.md](SPEC.md) describes exactly how 
 
 ## Set up
 
-Until it is published to npm, install it from this folder:
+Until it is published to npm, install it from source:
 
 ```
+git clone https://github.com/jamesckemp/dropwp.git
+cd dropwp
 npm install
 npm run build
 npm link

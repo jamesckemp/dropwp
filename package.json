@@ -2,6 +2,15 @@
   "name": "dropwp",
   "version": "0.1.0",
   "description": "A folder on your Mac is your WordPress site's content. Save a Markdown file and it becomes a post.",
+  "homepage": "https://github.com/jamesckemp/dropwp#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jamesckemp/dropwp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jamesckemp/dropwp/issues"
+  },
+  "author": "James Kemp",
   "type": "module",
   "bin": {
     "dropwp": "dist/cli.js"
